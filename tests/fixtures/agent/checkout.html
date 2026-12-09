@@ -1,0 +1,5 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Checkout – ThreadShop</title><link rel="stylesheet" href="s.css"><script src="shop.js"></script></head><body>
+<div id="nav"></div><h1>Checkout</h1>
+<form method="post" id="f"><label for="n">Full name</label><input id="n" name="name" autocomplete="name"><label for="a">Street address</label><input id="a" name="address"><label for="c">City</label><input id="c" name="city"><label for="z">ZIP code</label><input id="z" name="zip">
+<label for="card">Card number</label><input id="card" name="cardnumber" autocomplete="cc-number"><br><br><button type="submit" class="primary">Place order</button></form><p id="done"></p>
+<script>document.getElementById('nav').innerHTML=nav();document.getElementById('f').onsubmit=e=>{e.preventDefault();const o=JSON.parse(localStorage.orders||'[]');o.push({items:cart(),name:n.value,address:a.value,city:c.value,zip:z.value});localStorage.orders=JSON.stringify(o);setCart([]);document.getElementById('done').textContent='Order placed! Thank you.'}</script></body></html>

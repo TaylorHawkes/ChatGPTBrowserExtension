@@ -1,0 +1,5 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Todos</title><link rel="stylesheet" href="s.css"></head><body><h1>My todos</h1>
+<input id="new" placeholder="What needs to be done?" aria-label="New todo" style="width:300px"><ul id="list" style="list-style:none;padding:0"></ul><p id="left"></p>
+<script>let T=JSON.parse(localStorage.todos||'[{"t":"Buy milk","d":false},{"t":"Call the dentist","d":false}]');const save=()=>{localStorage.todos=JSON.stringify(T);r()};
+function r(){document.getElementById('list').innerHTML=T.map((x,i)=>`<li style="padding:6px 0"><input type="checkbox" aria-label="Done: ${x.t}" ${x.d?'checked':''} onchange="T[${i}].d=this.checked;save()"> <span style="${x.d?'text-decoration:line-through':''}">${x.t}</span> <button aria-label="Delete ${x.t}" onclick="T.splice(${i},1);save()">×</button></li>`).join('');document.getElementById('left').textContent=T.filter(x=>!x.d).length+' items left'}
+document.getElementById('new').addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.value.trim()){T.push({t:e.target.value.trim(),d:false});e.target.value='';save()}});r()</script></body></html>

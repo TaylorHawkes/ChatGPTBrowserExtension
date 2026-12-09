@@ -1,0 +1,9 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Compose – fixture mail</title><style>body{font-family:arial;padding:20px} textarea,div[contenteditable]{width:500px;min-height:80px;border:1px solid #999;padding:6px;display:block;margin:10px 0}</style></head><body>
+<h1>Compose</h1>
+<p id="original">Hi Sam, thanks for the invite to the planning meeting on Thursday.</p>
+<textarea id="ta">i dont think we will recieve teh files before friday</textarea>
+<div id="ce" contenteditable="true">hey can u send me teh report asap thx</div>
+<div id="empty" contenteditable="true"></div>
+<p id="log"></p>
+<script>document.getElementById('ta').addEventListener('input',()=>document.getElementById('log').textContent='ta-input-fired')</script>
+</body></html>

@@ -1,0 +1,9 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Settings – Acme Account</title><link rel="stylesheet" href="s.css"></head><body><h1>Account settings</h1>
+<h3>Appearance</h3><div role="switch" id="dark" aria-checked="false" tabindex="0" aria-label="Dark mode" style="display:inline-block;width:44px;height:22px;border-radius:11px;background:#ccc;cursor:pointer"></div> Dark mode
+<h3>Notifications</h3><label for="freq">Email digest</label><select id="freq"><option>Daily</option><option>Weekly</option><option>Never</option></select>
+<label><input type="checkbox" id="sms" checked> SMS alerts</label>
+<h3>Profile</h3><label for="dn">Display name</label><input id="dn" value="jdoe42">
+<br><br><button class="primary" id="save">Save changes</button> <button class="danger" id="del">Delete account</button><p id="r"></p>
+<script>const d=document.getElementById('dark');d.onclick=()=>{const v=d.getAttribute('aria-checked')!=='true';d.setAttribute('aria-checked',v);d.style.background=v?'#1d4ed8':'#ccc'};
+document.getElementById('save').onclick=()=>{localStorage.settings=JSON.stringify({dark:d.getAttribute('aria-checked')==='true',freq:freq.value,sms:sms.checked,name:dn.value});r.textContent='Saved.'};
+document.getElementById('del').onclick=()=>{if(confirm('Delete your account forever?')){localStorage.deleted='yes';r.textContent='Account deleted.'}}</script></body></html>

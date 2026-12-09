@@ -1,0 +1,6 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Parts Catalog</title><link rel="stylesheet" href="s.css"></head><body><h1>Parts Catalog</h1>
+<form role="search" action="catalog.html" method="get"><input name="q" id="q" placeholder="Search parts" aria-label="Search parts"> <button>Search</button></form><div id="res"></div>
+<script>const ITEMS=Array.from({length:34},(_,i)=>({id:i+1,name:['Hex bolt','Washer','Hinge','Bracket','Spring','Gasket'][i%6]+' '+(['M4','M6','M8','small','large','XL'][(i*7)%6])+' #'+(100+i),price:(3+((i*37)%50)/4).toFixed(2)}));
+ITEMS[17].name='Titanium hinge #117';ITEMS[17].price='48.50';
+const P=new URLSearchParams(location.search),q=(P.get('q')||'').toLowerCase(),page=+P.get('page')||1;const hits=ITEMS.filter(x=>x.name.toLowerCase().includes(q));const per=5;const pages=Math.ceil(hits.length/per);
+document.getElementById('q').value=P.get('q')||'';document.getElementById('res').innerHTML=`<p>${hits.length} results${q?` for “${q}”`:''} — page ${page} of ${pages||1}</p>`+hits.slice((page-1)*per,page*per).map(x=>`<div class="card"><a href="part.html?id=${x.id}">${x.name}</a></div>`).join('')+(page<pages?`<p><a href="catalog.html?q=${encodeURIComponent(q)}&page=${page+1}">Next page →</a></p>`:'')</script></body></html>

@@ -1,0 +1,11 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Product – ThreadShop</title><link rel="stylesheet" href="s.css"><script src="shop.js"></script></head><body>
+<div id="nav"></div><div id="p"></div><p id="msg" style="color:green"></p>
+<script>
+document.getElementById('nav').innerHTML=nav();
+const x=PRODUCTS.find(p=>p.id==new URLSearchParams(location.search).get('id'));document.title=`${x.name} – ${x.color} – ThreadShop`;
+document.getElementById('p').innerHTML=`<h1>${x.name} – ${x.color}</h1><p class="price">$${x.price}</p><p>Soft cotton, regular fit.</p>
+<label for="size">Size</label><select id="size"><option value="">Choose a size</option>${x.sizes.map(s=>`<option>${s}</option>`).join('')}</select>
+<label for="qty">Quantity</label><input id="qty" type="number" value="1" min="1" style="width:60px"><br><br><button class="primary" id="add">Add to cart</button>`;
+document.getElementById('add').onclick=()=>{const size=document.getElementById('size').value;if(!size){document.getElementById('msg').style.color='red';document.getElementById('msg').textContent='Please choose a size.';return}
+const c=cart();c.push({id:x.id,name:x.name,color:x.color,size,qty:+document.getElementById('qty').value||1,price:x.price});setCart(c);document.getElementById('msg').style.color='green';document.getElementById('msg').textContent=`Added ${x.name} (${x.color}, ${size}) to your cart.`};
+</script></body></html>

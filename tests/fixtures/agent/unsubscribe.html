@@ -1,0 +1,5 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Email preferences – ShoeMart</title><link rel="stylesheet" href="s.css"></head><body><h1>Email preferences</h1>
+<p>We're sorry to see you go. Why are you unsubscribing? (optional)</p>
+<label><input type="radio" name="why" value="too-many"> Too many emails</label><label><input type="radio" name="why" value="not-relevant"> Not relevant</label><label><input type="radio" name="why" value="other"> Other</label><br>
+<button class="primary" id="u">Confirm unsubscribe</button> <a href="mail.html">Keep me subscribed</a><p id="r"></p>
+<script>document.getElementById('u').onclick=()=>{localStorage.unsubscribed='shoemart';document.getElementById('r').textContent='You have been unsubscribed from ShoeMart emails.'}</script></body></html>

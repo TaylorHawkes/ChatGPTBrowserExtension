@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Settings · ChatGPT Browser Extension</title>
+<link rel="stylesheet" href="page.css">
+</head>
+<body>
+<main class="narrow">
+  <header class="row"><img src="logo.png" alt="" class="logo"><h1>Settings</h1></header>
+
+  <section class="box" id="account">
+    <h2>Account</h2>
+    <div id="acctIn" hidden>
+      <p>Connected to ChatGPT as <b id="email"></b>. Answers use your ChatGPT plan.</p>
+      <p><a href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener">Manage usage ↗</a></p>
+      <button id="signOut" class="btn">Sign out</button>
+    </div>
+    <div id="acctOut" hidden>
+      <p>Not connected.</p>
+      <button id="signIn" class="chatgpt-btn">Continue with ChatGPT</button>
+    </div>
+  </section>
+
+  <section class="box">
+    <label class="opt"><input type="checkbox" id="contextMenu"><span>Add ChatGPT to the right-click menu</span></label>
+  </section>
+
+  <section class="box">
+    <h2>Sidebar</h2>
+    <label class="field">Text size
+      <select id="fontSize"><option value="s">Small</option><option value="m">Medium</option><option value="l">Large</option><option value="xl">Extra large</option></select>
+    </label>
+    <p class="small">Keyboard shortcut to open the sidebar: <b id="shortcut">Alt+Shift+C</b>. <a href="#" id="shortcuts">Change it</a></p>
+    <h3>Saved prompts</h3>
+    <p class="small">One-click buttons above the sidebar's message box.</p>
+    <div id="prompts"></div>
+    <button id="addPrompt" class="btn">Add a prompt</button>
+  </section>
+
+  <section class="box">
+    <h2>Do it mode (browser control)</h2>
+    <label class="opt"><input type="checkbox" id="agentScreenshots"><span>Let ChatGPT see screenshots of the page while it works<small>More reliable on visual pages. Uses a bit more of your plan's usage.</small></span></label>
+    <p class="small">ChatGPT always asks before it submits, buys, sends, posts or deletes anything. It never types passwords or card numbers.</p>
+  </section>
+
+  <section class="box">
+    <h2>Models</h2>
+    <label class="field">For the sidebar <select id="chatModel"><option value="">Automatic</option></select></label>
+    <label class="field">For Do it mode <select id="agentModel"><option value="">Same as sidebar</option></select></label>
+    <label class="field">For the writing helper <select id="fastModel"><option value="">Automatic (fast)</option></select></label>
+    <p class="small" id="modelNote"></p>
+  </section>
+
+  <section class="box" id="apikey">
+    <h2>Use your own OpenAI API key (optional)</h2>
+    <p class="small">For people without ChatGPT Plus or Pro. The key is stored only in this browser and sent only to OpenAI. You pay OpenAI for what you use.</p>
+    <div class="row"><input type="password" id="key" placeholder="sk-…" autocomplete="off" spellcheck="false"><button id="saveKey" class="btn">Save</button><button id="clearKey" class="btn">Remove</button></div>
+    <p class="small" id="keyNote"></p>
+  </section>
+
+  <p class="status" id="saved" role="status"></p>
+  <footer class="small"><a href="https://chatgptbrowserextension.com/" target="_blank">Website</a> · <a href="https://chatgptbrowserextension.com/privacy/" target="_blank">Privacy</a> · Not affiliated with OpenAI.</footer>
+</main>
+<script type="module" src="options.js"></script>
+</body>
+</html>

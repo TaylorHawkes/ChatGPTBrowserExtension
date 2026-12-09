@@ -1,0 +1,3 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Part</title><link rel="stylesheet" href="s.css"></head><body><a href="javascript:history.back()">← Back</a><div id="p"></div>
+<script>const i=+new URLSearchParams(location.search).get('id');const n=['Hex bolt','Washer','Hinge','Bracket','Spring','Gasket'][(i-1)%6]+' '+(['M4','M6','M8','small','large','XL'][((i-1)*7)%6])+' #'+(99+i);const name=i===18?'Titanium hinge #117':n;const price=i===18?'48.50':(3+(((i-1)*37)%50)/4).toFixed(2);
+document.title=name;document.getElementById('p').innerHTML=`<h1>${name}</h1><p>Price: <b>$${price}</b></p><p>In stock: ${(i*13)%40} units. Ships in ${1+i%4} days.</p>`</script></body></html>

@@ -1,0 +1,4 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Pixfeed</title><link rel="stylesheet" href="s.css"></head><body><h1>Pixfeed</h1><div id="f"></div><p id="more" class="muted">Loading more…</p>
+<script>const users=['alex','bo','chen','dana','eli','fatima','gus','hana','ivan','jo','kim','lee','marta','nia','omar'];let n=0;
+function load(){for(let i=0;i<5&&n<users.length;i++,n++){const u=users[n];const d=document.createElement('div');d.className='card';d.style.height='180px';d.innerHTML=`<b>@${u}</b><p>Photo post #${n+1} by ${u}.</p><button aria-label="Like post by ${u}" onclick="localStorage['liked_'+'${u}']='1';this.textContent='♥ Liked'">♡ Like</button>`;document.getElementById('f').append(d)}if(n>=users.length)document.getElementById('more').textContent='No more posts.'}
+load();addEventListener('scroll',()=>{if(innerHeight+scrollY>document.body.scrollHeight-300)load()})</script></body></html>

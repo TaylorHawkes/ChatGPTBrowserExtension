@@ -1,0 +1,352 @@
+[
+ {
+  "id": "wv_amazon_7",
+  "source": "Amazon--7",
+  "site": "Amazon",
+  "start": "https://www.amazon.com/",
+  "task": "Browse the women's hiking boots on Amazon and filter the results to show only those that are waterproof and have a rating of at least 4 stars and size 6."
+ },
+ {
+  "id": "wv_amazon_20",
+  "source": "Amazon--20",
+  "site": "Amazon",
+  "start": "https://www.amazon.com/",
+  "task": "Search for a wireless ergonomic keyboard with backlighting and a rating of at least 4 stars. The price should be between $40 to $60. Save the product with the 500+ customer reviews."
+ },
+ {
+  "id": "wv_amazon_32",
+  "source": "Amazon--32",
+  "site": "Amazon",
+  "start": "https://www.amazon.com/",
+  "task": "Search for an electric kettle on Amazon with a capacity of at least 1.5 liters, made of stainless steel, and with a customer rating of 4 stars or above."
+ },
+ {
+  "id": "wv_amazon_6",
+  "source": "Amazon--6",
+  "site": "Amazon",
+  "start": "https://www.amazon.com/",
+  "task": "Browse black strollers within $100 to $200 on Amazon. Then find one Among these black strollers with over 20,000 reviews and a rating greater than 4 star."
+ },
+ {
+  "id": "wv_allrecipes_14",
+  "source": "Allrecipes--14",
+  "site": "Allrecipes",
+  "start": "https://www.allrecipes.com/",
+  "task": "Search for a recipe that includes \"chicken breast\" and \"quinoa\" with preparation time under 30 minutes on Allrecipes."
+ },
+ {
+  "id": "wv_allrecipes_38",
+  "source": "Allrecipes--38",
+  "site": "Allrecipes",
+  "start": "https://www.allrecipes.com/",
+  "task": "Find a French ratatouille recipe on Allrecipes with a 4-star rating or higher and at least 15 reviews. Note the variety of vegetables included and the overall cooking time."
+ },
+ {
+  "id": "wv_allrecipes_39",
+  "source": "Allrecipes--39",
+  "site": "Allrecipes",
+  "start": "https://www.allrecipes.com/",
+  "task": "Locate a recipe for sushi rolls on Allrecipes with a minimum of 20 reviews. Show the Nutrition Facts and the main ingredients. Tell me how to store these rolls."
+ },
+ {
+  "id": "wv_allrecipes_35",
+  "source": "Allrecipes--35",
+  "site": "Allrecipes",
+  "start": "https://www.allrecipes.com/",
+  "task": "Search for an Italian-style meatball recipe on Allrecipes that has more than 100 reviews. Detail the type of meat used and the overall cooking time required."
+ },
+ {
+  "id": "wv_apple_26",
+  "source": "Apple--26",
+  "site": "Apple",
+  "start": "https://www.apple.com/",
+  "task": "Find the maximum video recording resolution supported by the latest iPad mini on the Apple website."
+ },
+ {
+  "id": "wv_apple_36",
+  "source": "Apple--36",
+  "site": "Apple",
+  "start": "https://www.apple.com/",
+  "task": "Browse Apple Music on the entertainment section of the Apple's website, and see which singers' names are included in the pictures on this page."
+ },
+ {
+  "id": "wv_apple_35",
+  "source": "Apple--35",
+  "site": "Apple",
+  "start": "https://www.apple.com/",
+  "task": "How many types of Apple Pencil are currently available on the Apple's website? Which one supports Wireless pairing and charging."
+ },
+ {
+  "id": "wv_apple_31",
+  "source": "Apple--31",
+  "site": "Apple",
+  "start": "https://www.apple.com/",
+  "task": "On Apple's website, what is the slogan for the latest Apple Watch Series."
+ },
+ {
+  "id": "wv_booking_37",
+  "source": "Booking--37",
+  "site": "Booking",
+  "start": "https://www.booking.com/",
+  "task": "Search for a resort (not hotel) in Bali, detailing the available dates between March 20, 2027, and March 25, 2027, and checking any provided tour or cultural experiences."
+ },
+ {
+  "id": "wv_booking_28",
+  "source": "Booking--28",
+  "site": "Booking",
+  "start": "https://www.booking.com/",
+  "task": "Find a hotel in Dubai with a swimming pool, for a week-long stay from February 22 to March 1, 2027."
+ },
+ {
+  "id": "wv_booking_15",
+  "source": "Booking--15",
+  "site": "Booking",
+  "start": "https://www.booking.com/",
+  "task": "Find the highest-rated luxury hotel in Rome available for booking from January 10, 2027, to January 20, 2027, for 2 adults. Include the cost, amenities offered, and customer rating."
+ },
+ {
+  "id": "wv_booking_0",
+  "source": "Booking--0",
+  "site": "Booking",
+  "start": "https://www.booking.com/",
+  "task": "Find a Mexico hotel with deals for December 25-26."
+ },
+ {
+  "id": "wv_googleflights_39",
+  "source": "Google Flights--39",
+  "site": "Google Flights",
+  "start": "https://www.google.com/travel/flights/",
+  "task": "Find a one-way flight from Prague to a city in Japan on March 20, 2027, which city in Japan is cheaper to go to, Tokyo or a certain city in Hokkaido?"
+ },
+ {
+  "id": "wv_googleflights_5",
+  "source": "Google Flights--5",
+  "site": "Google Flights",
+  "start": "https://www.google.com/travel/flights/",
+  "task": "Find flights from Chicago to London on 20 December and return on 23 December."
+ },
+ {
+  "id": "wv_googleflights_7",
+  "source": "Google Flights--7",
+  "site": "Google Flights",
+  "start": "https://www.google.com/travel/flights/",
+  "task": "Find a round trip from Phoenix to Miami (Dec. 25th - Dec. 28th), show the First Class plane tickets for me that do not exceed $1320.."
+ },
+ {
+  "id": "wv_googleflights_18",
+  "source": "Google Flights--18",
+  "site": "Google Flights",
+  "start": "https://www.google.com/travel/flights/",
+  "task": "Compare flight options from New York to Tokyo for a round trip leaving on January 25, 2027, and returning on February 15, 2027, for one adult. Prioritize the comparisons by the shortest travel time."
+ },
+ {
+  "id": "wv_googlemap_6",
+  "source": "Google Map--6",
+  "site": "Google Map",
+  "start": "https://www.google.com/maps/",
+  "task": "Find all Uniqlo locations in Chicago, IL."
+ },
+ {
+  "id": "wv_googlemap_28",
+  "source": "Google Map--28",
+  "site": "Google Map",
+  "start": "https://www.google.com/maps/",
+  "task": "Find the search settings for Google Map, what options are shown on that page?"
+ },
+ {
+  "id": "wv_googlemap_0",
+  "source": "Google Map--0",
+  "site": "Google Map",
+  "start": "https://www.google.com/maps/",
+  "task": "Find 5 beauty salons with ratings greater than 4.8 in Seattle, WA."
+ },
+ {
+  "id": "wv_googlemap_31",
+  "source": "Google Map--31",
+  "site": "Google Map",
+  "start": "https://www.google.com/maps/",
+  "task": "First search New York's Central Park Zoo on Google Map, and then find the way to share the map. What is the generated sharing link?"
+ },
+ {
+  "id": "wv_googlesearch_20",
+  "source": "Google Search--20",
+  "site": "Google Search",
+  "start": "https://www.google.com/",
+  "task": "Find the release date for the latest \"Fast & Furious\" movie."
+ },
+ {
+  "id": "wv_googlesearch_13",
+  "source": "Google Search--13",
+  "site": "Google Search",
+  "start": "https://www.google.com/",
+  "task": "What are Jerry Trainor's upcoming projects?"
+ },
+ {
+  "id": "wv_googlesearch_25",
+  "source": "Google Search--25",
+  "site": "Google Search",
+  "start": "https://www.google.com/",
+  "task": "Get the latest news headline about the English Premier League football club Manchester United."
+ },
+ {
+  "id": "wv_googlesearch_16",
+  "source": "Google Search--16",
+  "site": "Google Search",
+  "start": "https://www.google.com/",
+  "task": "How many members are there in the OpenAI community on Reddit, and what is the hottest news right now?"
+ },
+ {
+  "id": "wv_espn_22",
+  "source": "ESPN--22",
+  "site": "ESPN",
+  "start": "https://www.espn.com/",
+  "task": "Find the latest Team transactions in the NBA within the past week."
+ },
+ {
+  "id": "wv_espn_24",
+  "source": "ESPN--24",
+  "site": "ESPN",
+  "start": "https://www.espn.com/",
+  "task": "Find the final score from the most recent NFL game broadcast on ESPN, including the teams' names and the date of the match."
+ },
+ {
+  "id": "wv_espn_32",
+  "source": "ESPN--32",
+  "site": "ESPN",
+  "start": "https://www.espn.com/",
+  "task": "Review yesterday's NHL game results on ESPN, focusing on teams' performance."
+ },
+ {
+  "id": "wv_espn_40",
+  "source": "ESPN--40",
+  "site": "ESPN",
+  "start": "https://www.espn.com/",
+  "task": "Browse the ESPN+ page from ESPN for a brief summary of what ESPN+ Tools is used for."
+ },
+ {
+  "id": "wv_bbcnews_4",
+  "source": "BBC News--4",
+  "site": "BBC News",
+  "start": "https://www.bbc.com/news/",
+  "task": "Find the latest article regarding the economic implications of climate change in Europe as reported by BBC News and summarize the central points."
+ },
+ {
+  "id": "wv_bbcnews_21",
+  "source": "BBC News--21",
+  "site": "BBC News",
+  "start": "https://www.bbc.com/news/",
+  "task": "Identify the top headline in the World News section on BBC News and describe the region it is related to."
+ },
+ {
+  "id": "wv_bbcnews_5",
+  "source": "BBC News--5",
+  "site": "BBC News",
+  "start": "https://www.bbc.com/news/",
+  "task": "Find the article \"What is climate change? A really simple guide\" and use it to answer what human activities are causing climate change."
+ },
+ {
+  "id": "wv_bbcnews_35",
+  "source": "BBC News--35",
+  "site": "BBC News",
+  "start": "https://www.bbc.com/news/",
+  "task": "In the Asia section, browse and identify the most recent report about technological advancements and summarize its content."
+ },
+ {
+  "id": "wv_github_34",
+  "source": "GitHub--34",
+  "site": "GitHub",
+  "start": "https://github.com/",
+  "task": "Search for an open-source project on GitHub related to 'Protein prediction' and identify the project with the highest number of forks."
+ },
+ {
+  "id": "wv_github_18",
+  "source": "GitHub--18",
+  "site": "GitHub",
+  "start": "https://github.com/",
+  "task": "Identify and report the most popular (in terms of stars) open-source image processing tool on GitHub."
+ },
+ {
+  "id": "wv_github_29",
+  "source": "GitHub--29",
+  "site": "GitHub",
+  "start": "https://github.com/",
+  "task": "Compare the maximum number of private repositories allowed in the Free and Pro plans in GitHub Pricing."
+ },
+ {
+  "id": "wv_github_9",
+  "source": "GitHub--9",
+  "site": "GitHub",
+  "start": "https://github.com/",
+  "task": "Locate a repository on GitHub that was created in the last week and has 50 or more stars. Provide brief details about the project's purpose and its programming language."
+ },
+ {
+  "id": "wv_coursera_41",
+  "source": "Coursera--41",
+  "site": "Coursera",
+  "start": "https://www.coursera.org/",
+  "task": "Browse online degrees section on Coursera and list 3 Bachelor's degree programmes."
+ },
+ {
+  "id": "wv_coursera_36",
+  "source": "Coursera--36",
+  "site": "Coursera",
+  "start": "https://www.coursera.org/",
+  "task": "Browse Coursera, which universities offer Master of Advanced Study in Engineering degrees? Tell me what is the latest application deadline for this degree?"
+ },
+ {
+  "id": "wv_coursera_19",
+  "source": "Coursera--19",
+  "site": "Coursera",
+  "start": "https://www.coursera.org/",
+  "task": "Identify a course on Coursera that provides an introduction to Psychology, list the instructor's name, the institution offering it, and how many hours it will approximately take to complete."
+ },
+ {
+  "id": "wv_coursera_1",
+  "source": "Coursera--1",
+  "site": "Coursera",
+  "start": "https://www.coursera.org/",
+  "task": "Search for a beginner-level online course about Python programming, suitable for someone who has no programming experience on Coursera."
+ },
+ {
+  "id": "wv_cambridgedictionary_23",
+  "source": "Cambridge Dictionary--23",
+  "site": "Cambridge Dictionary",
+  "start": "https://dictionary.cambridge.org/",
+  "task": "Find the US English pronunciation of the word \"meticulous\" using the Cambridge Dictionary and note the International Phonetic Alphabet (IPA) notation, then find one example sentence provided in the dictionary using this word."
+ },
+ {
+  "id": "wv_cambridgedictionary_29",
+  "source": "Cambridge Dictionary--29",
+  "site": "Cambridge Dictionary",
+  "start": "https://dictionary.cambridge.org/",
+  "task": "Go to the Plus section of Cambridge Dictionary, find Image quizzes and do an easy quiz about Animals and tell me your final score."
+ },
+ {
+  "id": "wv_cambridgedictionary_27",
+  "source": "Cambridge Dictionary--27",
+  "site": "Cambridge Dictionary",
+  "start": "https://dictionary.cambridge.org/",
+  "task": "Look up the meaning, pronunciation, and an example sentence of the word \"solitude\" using the Cambridge Dictionary."
+ },
+ {
+  "id": "wv_cambridgedictionary_5",
+  "source": "Cambridge Dictionary--5",
+  "site": "Cambridge Dictionary",
+  "start": "https://dictionary.cambridge.org/",
+  "task": "Learn the UK and US pronunciation of the word \"procrastination\", and find one example sentence that reflects its use in context."
+ },
+ {
+  "id": "wv_wolframalpha_25",
+  "source": "Wolfram Alpha--25",
+  "site": "Wolfram Alpha",
+  "start": "https://www.wolframalpha.com/",
+  "task": "Calculate the final position and velocity of a projectile launched at 45 degrees with an initial speed of 30 m/s after 3 seconds."
+ },
+ {
+  "id": "wv_wolframalpha_37",
+  "source": "Wolfram Alpha--37",
+  "site": "Wolfram Alpha",
+  "start": "https://www.wolframalpha.com/",
+  "task": "How many days are there between February 12, 2024 and August 9, 2050?"
+ }
+]

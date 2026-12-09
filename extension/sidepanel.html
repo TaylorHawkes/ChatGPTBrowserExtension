@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ChatGPT sidebar</title>
+<link rel="stylesheet" href="prism/prism.css">
+<link rel="stylesheet" href="sidepanel.css">
+</head>
+<body>
+<header class="top">
+  <img src="logo.png" alt="" class="logo">
+  <span class="title">ChatGPT</span>
+  <button id="newChat" class="icon" title="New chat" aria-label="New chat">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+  </button>
+  <button id="settings" class="icon" title="Settings" aria-label="Settings">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+  </button>
+</header>
+
+<main id="log" aria-live="polite"></main>
+
+<section id="signedOut" class="card center" hidden>
+  <img src="logo.png" alt="" class="hero">
+  <h2>ChatGPT on every page</h2>
+  <p>Ask about the page you're on, compare tabs, or let ChatGPT do things for you in the browser, all with your own ChatGPT account.</p>
+  <button id="signIn" class="chatgpt-btn">
+    Continue with ChatGPT
+  </button>
+  <p class="small">Uses your ChatGPT Plus or Pro plan. We never see your password or your ChatGPT conversations.</p>
+  <button id="useKey" class="link">Use an OpenAI API key instead</button>
+</section>
+
+<footer id="composerWrap">
+  <div id="context" class="context"></div>
+  <div id="quick" class="quick"></div>
+  <form id="composer">
+    <textarea id="input" rows="1" placeholder="Ask anything, or tell ChatGPT what to do on this page…" aria-label="Message"></textarea>
+    <button id="send" type="submit" class="send" title="Send" aria-label="Send">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+    </button>
+    <button id="stop" type="button" class="send stop" title="Stop" aria-label="Stop" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1"/></svg>
+    </button>
+  </form>
+  <div class="plan" id="plan"></div>
+</footer>
+
+<div id="welcome" class="modal" hidden>
+  <div class="modal-card">
+    <img src="logo.png" alt="" class="hero">
+    <h2>You're using your ChatGPT plan</h2>
+    <p>Answers in this extension use your ChatGPT plan's usage, the same way chatgpt.com does. You can see and limit this app's usage in your ChatGPT settings.</p>
+    <p><a href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener">Manage usage ↗</a></p>
+    <button id="welcomeOk" class="chatgpt-btn">Got it</button>
+  </div>
+</div>
+
+<script src="prism/prism.js"></script>
+<script src="md.js"></script>
+<script type="module" src="sidepanel.js"></script>
+</body>
+</html>

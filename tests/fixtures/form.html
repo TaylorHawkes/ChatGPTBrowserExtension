@@ -1,0 +1,19 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Create your account – Acme Cloud</title>
+<style>label{display:block;margin:10px 0 2px} body{font-family:arial;padding:20px;max-width:600px}</style></head>
+<body><h1>Create your account</h1>
+<form id="f" onsubmit="event.preventDefault();document.getElementById('submitted').textContent='SUBMITTED'">
+<label for="fn">First name</label><input id="fn" name="first_name">
+<label for="ln">Last name</label><input id="ln" name="last_name">
+<label for="em">Email address</label><input id="em" type="email" name="email">
+<label for="ph">Phone</label><input id="ph" type="tel" name="phone">
+<label for="pw">Password</label><input id="pw" type="password" name="password">
+<label for="co">Country</label><select id="co" name="country"><option value="">Choose…</option><option value="us">United States</option><option value="ca">Canada</option><option value="uk">United Kingdom</option></select>
+<label for="msg">How will you use Acme?</label><textarea id="msg" name="usage"></textarea>
+<label><input type="checkbox" id="news" name="newsletter"> Send me product news</label>
+<!-- React-style controlled input: only the 'input' event updates state -->
+<label for="company">Company</label><input id="company" name="company">
+<p>State: <span id="state"></span></p>
+<button type="submit">Create account</button> <button type="button">Cancel subscription</button>
+</form><p id="submitted"></p>
+<script>const st={};document.getElementById('company').addEventListener('input',e=>{st.company=e.target.value;document.getElementById('state').textContent=JSON.stringify(st)})</script>
+</body></html>

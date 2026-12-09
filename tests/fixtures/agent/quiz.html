@@ -1,0 +1,4 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Animal quiz</title><link rel="stylesheet" href="s.css"><style>.opt{cursor:pointer;border:1px solid #aaa;border-radius:8px;padding:10px;margin:6px 0;width:200px}</style></head><body>
+<h1>Which animal is this? 🐘</h1><div id="opts"><div class="opt">Giraffe</div><div class="opt">Elephant</div><div class="opt">Hippo</div></div><p id="score">Score: 0/1</p>
+<input id="ucc-3" name="q" placeholder="Search animals" aria-label="Search animals"> <a href="pricing.html">Sign up now</a>
+<script>document.querySelectorAll('.opt').forEach(o=>o.addEventListener('click',()=>{document.getElementById('score').textContent='Score: '+(o.textContent==='Elephant'?1:0)+'/1';localStorage.quiz=o.textContent}))</script></body></html>

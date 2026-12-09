@@ -1,0 +1,161 @@
+// Service worker: routes model requests, runs sign-in, and wires up the
+// sidebar, right-click menu and writing helper.
+
+import { maybeFinish, startSignIn, signOut } from './auth.js';
+import { streamResponse, userText, assistantText, listModels, LlmError, usage } from './llm.js';
+import { AGENT, chatInstructions, LIVE_RE } from './prompts.js';
+
+// ---- Sign-in: catch the redirect in the sign-in tab ----
+chrome.tabs.onUpdated.addListener((tabId, info) => {
+  if (info.url) maybeFinish(tabId, info.url);
+});
+
+// ---- Install / startup ----
+chrome.runtime.onInstalled.addListener(async ({ reason }) => {
+  if (reason === 'install') chrome.tabs.create({ url: chrome.runtime.getURL('signin.html?welcome=1') });
+  // v3.1 dropped the Google results panel; clear its old setting.
+  if (reason === 'update') chrome.storage.sync.remove(['trigger', 'enable_keypress']).catch(() => {});
+  // v3.2 dropped the text-selection helper; remove its registered script.
+  if (reason === 'update') await chrome.scripting.unregisterContentScripts({ ids: ['writer'] }).catch(() => {});
+  await setup();
+});
+chrome.runtime.onStartup.addListener(setup);
+
+async function setup() {
+  // The sidebar opens per tab: clicking the icon opens it for this tab only.
+  await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false }).catch(() => {});
+  await chrome.sidePanel.setOptions({ enabled: false }).catch(() => {});
+  await menus();
+}
+
+export async function settings() {
+  const { settings = {} } = await chrome.storage.sync.get('settings');
+  return { contextMenu: true, fontSize: 'm', ...settings };
+}
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'sync' && changes.settings) menus();
+});
+
+// ---- Sidebar ----
+function openPanel(tabId, pending) {
+  // sidePanel.open must run in the same turn as the user's click, so neither
+  // call is awaited.
+  chrome.sidePanel.setOptions({ tabId, path: 'sidepanel.html', enabled: true });
+  chrome.sidePanel.open({ tabId }).catch(e => console.warn('sidePanel.open', e));
+  if (pending) chrome.storage.session.set({ ['pending:' + tabId]: { ...pending, at: Date.now() } });
+}
+
+chrome.action.onClicked.addListener(tab => openPanel(tab.id));
+
+// ---- Right-click menu ----
+// Rebuilds can overlap (startup plus a settings change), so run them in order.
+let menuChain = Promise.resolve();
+function menus() {
+  menuChain = menuChain.then(buildMenus).catch(e => console.warn('menus', e));
+  return menuChain;
+}
+
+async function buildMenus() {
+  await chrome.contextMenus.removeAll();
+  if (!(await settings()).contextMenu) return;
+  chrome.contextMenus.create({ id: 'ask', title: 'Ask ChatGPT about “%s”', contexts: ['selection'] });
+  chrome.contextMenus.create({ id: 'summarize', title: 'Summarize this page with ChatGPT', contexts: ['page'] });
+}
+
+chrome.contextMenus.onClicked.addListener((info, tab) => {
+  if (!tab?.id) return;
+  if (info.menuItemId === 'ask') openPanel(tab.id, { prompt: `Explain this: "${info.selectionText}"`, usePage: true });
+  else if (info.menuItemId === 'summarize') openPanel(tab.id, { prompt: 'Summarize this page.', usePage: true });
+});
+
+// ---- Messages ----
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  (async () => {
+    switch (msg?.type) {
+      case 'open-signin': {
+        // Reuse an open sign-in page instead of stacking tabs.
+        const url = chrome.runtime.getURL('signin.html');
+        const [tab] = await chrome.tabs.query({ url: url + '*' });
+        if (tab) chrome.tabs.update(tab.id, { active: true }); else chrome.tabs.create({ url });
+        return { ok: true };
+      }
+      case 'start-signin': await startSignIn(); return { ok: true };
+      case 'signout': await signOut(); return { ok: true };
+      case 'open-options': chrome.runtime.openOptionsPage(); return { ok: true };
+      case 'open-panel': if (sender.tab) openPanel(sender.tab.id, msg.pending); return { ok: true };
+      case 'models':
+        try { return { ids: await listModels(msg.force) }; } catch (e) { return { error: e.message }; }
+      default: return undefined;
+    }
+  })().then(reply);
+  return true;
+});
+
+// ---- Model requests (streamed over a port) ----
+chrome.runtime.onConnect.addListener(port => {
+  if (port.name !== 'llm') return;
+  const ctrl = new AbortController();
+  port.onDisconnect.addListener(() => ctrl.abort());
+  port.onMessage.addListener(async msg => {
+    try {
+      const req = build(msg);
+      let text = '';
+      for await (const delta of streamResponse({ ...req, signal: ctrl.signal })) {
+        text += delta;
+        post(port, { type: 'delta', text: delta });
+      }
+      post(port, { type: 'done', text });
+    } catch (e) {
+      if (ctrl.signal.aborted) return;
+      const code = e instanceof LlmError ? e.code : 'network';
+      const message = e instanceof LlmError ? e.message : "Couldn't reach ChatGPT. Check your connection and try again.";
+      if (!(e instanceof LlmError)) console.warn('llm', e);
+      post(port, { type: 'error', code, message });
+    }
+  });
+});
+
+function build(msg) {
+  if (msg.task === 'chat') {
+    const input = (msg.messages || []).map(m => (m.role === 'assistant' ? assistantText(m.text) : userText(m.text)));
+    const last = msg.messages?.at(-1)?.text || '';
+    return { instructions: chatInstructions(msg.pages || [], msg.route), input, kind: 'smart', webSearch: LIVE_RE.test(last) };
+  }
+  if (msg.task === 'agent') {
+    const content = [{ type: 'input_text', text: msg.text }];
+    if (msg.image) content.push({ type: 'input_image', image_url: msg.image });
+    measurePrompt(msg.text, !!msg.image);
+    return { instructions: AGENT, input: [{ role: 'user', content }], kind: 'agent' };
+  }
+  throw new LlmError('bad_request', 'Unknown request.');
+}
+
+// Characters per prompt section, summed over calls (test suite / tuning only).
+const promptChars = {};
+function measurePrompt(text, image) {
+  const marks = ['TASK:', 'DONE SO FAR:', 'CURRENT PAGE', 'ELEMENTS (', 'TEXT ON SCREEN:', 'PAGE TEXT'];
+  const at = marks.map(m => [m, text.indexOf(m)]).filter(([, i]) => i >= 0).sort((a, b) => a[1] - b[1]);
+  at.forEach(([m, i], k) => { promptChars[m] = (promptChars[m] || 0) + ((at[k + 1]?.[1] ?? text.length) - i); });
+  promptChars.instructions = (promptChars.instructions || 0) + AGENT.length;
+  if (image) promptChars.images = (promptChars.images || 0) + 1;
+}
+
+function post(port, m) {
+  try { port.postMessage(m); } catch { /* the page closed */ }
+}
+
+// Handles for the automated test suite (unpacked builds only use them).
+globalThis.__cbeTest = {
+  openPanel, menus,
+  usage: () => ({ ...usage, chars: { ...promptChars } }),
+  resetUsage: () => { for (const k in usage) usage[k] = 0; for (const k in promptChars) delete promptChars[k]; },
+  // One-shot model call (used by the test suite's AI judge).
+  async complete({ instructions, text, image }) {
+    const content = [{ type: 'input_text', text }];
+    if (image) content.push({ type: 'input_image', image_url: image });
+    let out = '';
+    for await (const d of streamResponse({ instructions, input: [{ role: 'user', content }], kind: 'smart' })) out += d;
+    return out;
+  },
+};

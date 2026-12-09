@@ -1,37 +1,51 @@
-# ChatGPT Browser Extension (Enhanced)
+# ChatGPT Browser Extension
 
-This browser extension provides ChatGPT answers in your Google Results from your favorite browser. It is an enhanced version of the ChatGPT for Google Extension [found here](https://github.com/wong2/chat-gpt-google-extension). This browser extension offers additional features such as highlighted code snippets, cached results for improved performance and additional helpful settings.
+ChatGPT in a sidebar on every page, powered by **your own ChatGPT account**. Ask about the page you're on, or tell it what to do and it clicks, types and fills things in for you.
 
+[Install from the Chrome Web Store](https://chromewebstore.google.com/detail/chatgpt-browser-extension/nhddlbkakdlmkogdnmbadepphblklknl) · [Website](https://chatgptbrowserextension.com)
 
-![Screenshot](screenshot.png?raw=true)
+## What it does
 
-## Installation
+- **Ask about any page.** Summaries, explanations, "what's the catch in these terms?", or compare several open tabs.
+- **Does things for you.** "Add the cheapest blue tee in M to my cart", "unsubscribe me from this", "make my reply in this box more professional". It works in your tab step by step and shows what it's doing.
+- **Asks before anything final.** Sending, buying, deleting and submitting need your OK. It never types passwords or card numbers, and it hands "verify you're human" checks back to you.
+- **Answers or acts on its own.** Just type; it works out whether you want an answer or an action (`/ask` and `/do` force one or the other).
 
-#### Chrome Web Store (Easiest Way to Install) 
+## Your account, your data
 
-[Install From Chrome Web Store Here](https://chrome.google.com/webstore/detail/chatgpt-browser-extension/nhddlbkakdlmkogdnmbadepphblklknl)
+The extension signs in with **Sign in with ChatGPT** (OpenAI's OAuth for apps, ChatGPT Plus or Pro), or an OpenAI API key you paste in Settings. Your browser talks to OpenAI directly: there is no server in the middle, and nothing you ask or read is sent to us. Usage counts against your ChatGPT plan's allowance for connected apps; you can check it at chatgpt.com → Settings → Usage.
 
-#### Local Install
+## Install from source
 
-1. Download `chrome.zip` from [Releases](https://github.com/TaylorHawkes/ChatGPTBrowserExtension/releases)
-2. Unzip the file
-3. In Chrome/Edge go to the extensions page (`chrome://extensions` or `edge://extensions`).
-4. Enable Developer Mode.
-5. Drag the unzipped folder anywhere on the page to import it (do not delete the folder afterwards).
+1. Clone this repo.
+2. Go to `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick the `extension/` folder.
+3. A sign-in page opens: click **Continue with ChatGPT**.
 
-#### Chrome Web Store 
+No build step: it's plain JavaScript (Manifest V3).
 
-## Build from source
+## How it works
 
-1. Clone the repo
-2. Install dependencies with `npm install`
-3. Run `./build.sh` for Chrome, `./build.sh firefox` for Firefox
-4. Load the `build` directory to your browser
+| File | Role |
+|---|---|
+| `extension/auth.js` | Sign in with ChatGPT: OAuth 2.0 + PKCE, token refresh, ID-token check |
+| `extension/llm.js` | Calls the OpenAI Responses API (streaming) with the user's token or API key |
+| `extension/sidepanel.*` | The sidebar: chat, page context, task cards, approvals |
+| `extension/agent.js` | The "do it" loop: observe the page → model decides → act, with safety gates |
+| `extension/pagetools.js` | Reads the page (text, interactive elements) and performs actions in the tab |
+| `extension/prompts.js` | System prompts for chat and the agent |
 
-For generic directions on chrome extension installation see: https://support.google.com/chrome_webstore/answer/2664769?hl=en 
+## Tests
 
-## Credit
+- `tests/test_functional.py` — the whole extension end-to-end against a local mock of OpenAI (no account needed): sign-in, chat, routing, the agent, safety gates, errors.
+- `tests/agent_suite.py` — real-model task suite: practical tasks on local test sites, answer-or-act routing, and a sample of the [WebVoyager](https://github.com/MinorJerry/WebVoyager) benchmark on live sites. Results are tracked in [AGENT_TASKS.md](AGENT_TASKS.md).
 
-This project is originally forked from [ChatGPT for Google](https://github.com/wong2/chat-gpt-google-extension) and has elements pulled from Grepper (https://www.codegrepper.com). Also credit to [ChatGPT-Google](https://github.com/ZohaibAhmed/ChatGPT-Google) for original inspiration.
+```bash
+pip install playwright && playwright install chromium
+xvfb-run -a python3 tests/test_functional.py
+```
 
-And of course the folks who did all the hard work:[OpenAI ChatGPT](https://openai.com/blog/chatgpt/)
+## License
+
+MIT. Originally based on [wong2/chat-gpt-google-extension](https://github.com/wong2/chat-gpt-google-extension); version 3 is a rewrite.
+
+ChatGPT is a trademark of OpenAI. This project is independent and not affiliated with OpenAI or Google.

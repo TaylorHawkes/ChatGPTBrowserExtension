@@ -1,0 +1,14 @@
+<!doctype html><html><head><meta charset="utf-8"><title>ThreadShop – All products</title><link rel="stylesheet" href="s.css"><script src="shop.js"></script></head><body>
+<div id="nav"></div><h1>All products</h1>
+<div style="display:flex;gap:20px;align-items:end;margin-bottom:14px">
+<div><label for="sort">Sort by</label><select id="sort"><option value="featured">Featured</option><option value="low">Price: low to high</option><option value="high">Price: high to low</option></select></div>
+<div><span>Color:</span> <label style="display:inline"><input type="checkbox" class="cf" value="Blue"> Blue</label> <label style="display:inline"><input type="checkbox" class="cf" value="Red"> Red</label> <label style="display:inline"><input type="checkbox" class="cf" value="Green"> Green</label></div>
+</div>
+<div class="grid" id="grid"></div>
+<script>
+document.getElementById('nav').innerHTML=nav();
+function render(){let p=[...PRODUCTS];const colors=[...document.querySelectorAll('.cf:checked')].map(c=>c.value);if(colors.length)p=p.filter(x=>colors.includes(x.color));
+const s=document.getElementById('sort').value;if(s==='low')p.sort((a,b)=>a.price-b.price);if(s==='high')p.sort((a,b)=>b.price-a.price);
+document.getElementById('grid').innerHTML=p.map(x=>`<div class="card"><a href="product.html?id=${x.id}"><b>${x.name} – ${x.color}</b></a><div class="price">$${x.price}</div><div class="muted">Sizes: ${x.sizes.join(', ')}</div></div>`).join('')}
+document.getElementById('sort').onchange=render;document.querySelectorAll('.cf').forEach(c=>c.onchange=render);render();
+</script></body></html>
