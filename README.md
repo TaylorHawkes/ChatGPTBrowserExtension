@@ -2,7 +2,7 @@
 
 ChatGPT in a sidebar on every page, powered by **your own ChatGPT account**. Ask about the page you're on, or tell it what to do and it clicks, types and fills things in for you.
 
-[Install from the Chrome Web Store](https://chromewebstore.google.com/detail/chatgpt-browser-extension/nhddlbkakdlmkogdnmbadepphblklknl) · [Website](https://chatgptbrowserextension.com)
+[Install from the Chrome Web Store](https://chromewebstore.google.com/detail/chatgpt-browser-extension/nhddlbkakdlmkogdnmbadepphblklknl) · [ChatGPT Browser Extension website](https://chatgptbrowserextension.com/) · [Guides](https://chatgptbrowserextension.com/blog/)
 
 ## What it does
 
