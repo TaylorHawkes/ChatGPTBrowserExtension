@@ -25,6 +25,10 @@
   .ok-badge[hidden] { display: none; }
   .ok-badge { width: 48px; height: 48px; border-radius: 50%; background: var(--accent); color: #fff; display: grid; place-items: center; margin: 0 auto 14px; }
   .ok-badge svg { width: 24px; height: 24px; }
+  .stats { border: 1px solid var(--line, #e5e7eb); border-radius: 12px; padding: 12px 14px; margin: 18px 0 0; font-size: 13.5px; }
+  .stats p { margin: 0 0 10px; line-height: 1.5; }
+  .stats .btn { border: 1px solid #d0d7de; background: #fff; border-radius: 999px; padding: 6px 14px; cursor: pointer; margin-right: 6px; font: inherit; }
+  .stats .btn.primary { background: #111; color: #fff; border-color: #111; }
   .who { text-align: center; color: var(--muted); font-size: 14px; margin: 0 0 22px; }
   .tries { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
   .tries li { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; font-size: 14px; color: var(--muted); }
@@ -47,7 +51,7 @@
       <p class="need">Works with ChatGPT Plus and Pro</p>
       <ul class="points">
         <li><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.5 5.5L20 11l-5.5 2.5L12 19l-2.5-5.5L4 11l5.5-2.5z"/></svg></span>
-          <span><b>Uses your ChatGPT plan</b>No extra subscription. ChatGPT gives connected apps their own usage allowance, which resets every few hours.</span></li>
+          <span><b>Uses your ChatGPT plan</b>No extra subscription. It counts toward your plan's usage, and you can see it and set a limit in ChatGPT under Settings &gt; Usage.</span></li>
         <li><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></span>
           <span><b>Private</b>Your browser talks to OpenAI directly. We never see your password, questions or conversations.</span></li>
         <li><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z"/><path d="M9 12l2 2 4-4"/></svg></span>
@@ -71,6 +75,11 @@
       <p class="settings"><a href="options.html">Settings</a></p>
     </section>
 
+    <div class="stats" id="statsAsk" hidden>
+      <p><b>Help improve the extension?</b> Share anonymous usage counts, like "sign-in worked" or "a task finished in 6 steps". Never your questions, ChatGPT's answers, page text or which sites you visit. You can change this any time in Settings. <a href="https://chatgptbrowserextension.com/privacy/#usage-counts" target="_blank" rel="noopener">What's sent</a></p>
+      <button id="statsYes" class="btn primary" type="button">Yes, share counts</button>
+      <button id="statsNo" class="btn" type="button">No thanks</button>
+    </div>
     <p class="error" id="error" hidden></p>
   </div>
 </main>

@@ -12,7 +12,10 @@ chrome.tabs.onUpdated.addListener((tabId, info) => {
 
 // ---- Install / startup ----
 chrome.runtime.onInstalled.addListener(async ({ reason }) => {
-  if (reason === 'install') chrome.tabs.create({ url: chrome.runtime.getURL('signin.html?welcome=1') });
+  if (reason === 'install') {
+    chrome.tabs.create({ url: chrome.runtime.getURL('signin.html?welcome=1') });
+    chrome.storage.local.set({ installedAt: Date.now() });
+  }
   // v3.1 dropped the Google results panel; clear its old setting.
   if (reason === 'update') chrome.storage.sync.remove(['trigger', 'enable_keypress']).catch(() => {});
   // v3.2 dropped the text-selection helper; remove its registered script.
@@ -26,6 +29,8 @@ async function setup() {
   await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false }).catch(() => {});
   await chrome.sidePanel.setOptions({ enabled: false }).catch(() => {});
   await menus();
+  // On uninstall Chrome opens a one-question "why?" page on our site (nothing else is sent).
+  chrome.runtime.setUninstallURL('https://chatgptbrowserextension.com/uninstall/?v=' + chrome.runtime.getManifest().version).catch(() => {});
 }
 
 export async function settings() {

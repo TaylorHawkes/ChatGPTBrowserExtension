@@ -3,6 +3,7 @@
 
 import { extractPage } from './pagetools.js';
 import { runAgent } from './agent.js';
+import { track, setOptIn } from './stats.js';
 
 const $ = id => document.getElementById(id);
 const log = $('log'), input = $('input'), contextEl = $('context'), quick = $('quick');
@@ -20,6 +21,7 @@ let extraTabs = new Map();  // tabId -> title
 let port = null;
 let settings = {};
 let agentCtrl = null;       // AbortController while a task runs
+let nextVia = null;          // how the next message was started (for anonymous counts)
 let waiting = null;         // pending {resolve} for an agent question or approval
 
 init();
@@ -34,6 +36,7 @@ async function init() {
   const saved = (await chrome.storage.session.get('chat:' + tabId))['chat:' + tabId];
   if (saved?.messages?.length) { messages = saved.messages; messages.forEach(m => bubble(m.role, m.text, true)); }
   await renderAccount();
+  track('panel_open');
   renderContext();
   renderQuick();
   bind();
@@ -51,8 +54,10 @@ function applyFont() {
 
 // ---- Account / sign-in state ----
 async function renderAccount() {
-  const { account, apiKey, welcomed } = await chrome.storage.local.get(['account', 'apiKey', 'welcomed']);
+  const { account, apiKey, welcomed, statsOptIn } = await chrome.storage.local.get(['account', 'apiKey', 'welcomed', 'statsOptIn']);
   const signedIn = !!(account || apiKey);
+  // Ask once about anonymous counts (after the welcome note, never again once answered).
+  $('statsAsk').hidden = !(signedIn && statsOptIn === undefined && (welcomed || apiKey));
   $('signedOut').hidden = signedIn;
   $('composerWrap').hidden = !signedIn;
   log.hidden = !signedIn;
@@ -75,6 +80,8 @@ function bind() {
   $('useKey').onclick = () => chrome.runtime.openOptionsPage();
   $('settings').onclick = () => chrome.runtime.openOptionsPage();
   $('welcomeOk').onclick = () => { chrome.storage.local.set({ welcomed: true }); $('welcome').hidden = true; };
+  $('statsYes').onclick = async () => { await setOptIn(true); $('statsAsk').hidden = true; };
+  $('statsNo').onclick = async () => { await setOptIn(false); $('statsAsk').hidden = true; };
   $('newChat').onclick = () => { stop(); messages = []; log.replaceChildren(); save(); input.focus(); };
   $('stop').onclick = stop;
   $('composer').onsubmit = e => { e.preventDefault(); send(input.value); };
@@ -83,7 +90,7 @@ function bind() {
   });
   input.addEventListener('input', grow);
   chrome.storage.onChanged.addListener(async (changes, area) => {
-    if (area === 'local' && (changes.account || changes.apiKey || changes.welcomed)) renderAccount();
+    if (area === 'local' && (changes.account || changes.apiKey || changes.welcomed || changes.statsOptIn)) renderAccount();
     if (area === 'sync' && changes.settings) { settings = await loadSettings(); applyFont(); renderQuick(); }
     if (area === 'session' && changes['pending:' + tabId]?.newValue) takePending();
   });
@@ -105,6 +112,7 @@ async function takePending() {
   if (!p || Date.now() - p.at > 60000) return;
   await chrome.storage.session.remove(key);
   if (p.usePage !== undefined) { usePage = p.usePage; renderContext(); }
+  nextVia = 'menu';
   send(p.mode === 'do' ? '/do ' + p.prompt : p.prompt);
 }
 
@@ -180,7 +188,7 @@ function renderQuick() {
     b.type = 'button';
     b.className = 'qp';
     b.title = p.prompt;
-    b.onclick = () => send(p.prompt);
+    b.onclick = () => { nextVia = 'quick'; send(p.prompt); };
     quick.append(b);
   }
 }
@@ -233,7 +241,9 @@ async function send(raw) {
   // "/do …" always acts in the tab; "/ask …" always just answers.
   const force = /^\/(do|ask)\s+/i.exec(q)?.[1]?.toLowerCase();
   const body = force ? q.replace(/^\/(do|ask)\s+/i, '') : q;
-  if (force === 'do') return doTask(body);
+  const via = nextVia || (force ? 'forced' : 'typed'); nextVia = null;
+  if (force === 'do') return doTask(body, { via });
+  track('ask', { via, tabs: extraTabs.size });
   input.value = '';
   grow();
   messages.push({ role: 'user', text: body });
@@ -262,7 +272,7 @@ async function send(raw) {
         messages.pop();
         out.el.remove();
         toggleBusy(false);
-        doTask(task, { shown: true, original: body });
+        doTask(task, { shown: true, original: body, via: 'routed' });
         return;
       }
       const head = answer.trimStart();
@@ -270,9 +280,11 @@ async function send(raw) {
       if (!frame) frame = requestAnimationFrame(() => { frame = 0; showAnswer(out, answer, false, pages); });
     } else if (m.type === 'done') {
       cancelAnimationFrame(frame);
+      track('answer', { result: 'ok' });
       finishAnswer(out, answer, pages);
     } else if (m.type === 'error') {
       cancelAnimationFrame(frame);
+      track('answer', { result: 'error', code: m.code });
       // Keep any partial answer, but always say what went wrong.
       if (answer) finishAnswer(out, answer, pages);
       else { messages.pop(); out.el.remove(); }
@@ -422,20 +434,23 @@ async function doTask(task, opts = {}) {
   const steps = card.querySelector('.task-steps'), statusEl = card.querySelector('.task-status'), slot = card.querySelector('.task-slot'), body = card.querySelector('.body');
   const scroll = () => (log.scrollTop = log.scrollHeight);
   const addStep = (t, cls) => { const li = text('li', t, cls); steps.append(li); scroll(); return li; };
+  const tally = { steps: 0, approvals: 0, allowed: 0, skipped: 0, t0: Date.now() };
+  track('doit_start', { via: opts.via || 'typed' });
   let final = '';
   const ui = {
     status: t => { statusEl.textContent = t; },
     thought: t => addStep(t, 'thought'),
-    step: (t, ok) => addStep(t, ok ? 'ok' : 'bad'),
+    step: (t, ok) => { tally.steps++; return addStep(t, ok ? 'ok' : 'bad'); },
     approve: label => new Promise(resolve => {
       statusEl.textContent = 'Waiting for you';
+      tally.approvals++;
       const box = document.createElement('div');
       box.className = 'approve';
       box.append(text('p', `ChatGPT wants to ${label}.`), text('p', 'This may not be undoable. Check the page first.', 'small'));
       const row = document.createElement('div');
       for (const [k, l, cls] of [['allow', 'Allow', 'btn primary'], ['skip', 'Skip', 'btn'], ['stop', 'Stop', 'btn']]) {
         const b = text('button', l, cls);
-        b.onclick = () => { box.remove(); waiting = null; resolve(k); };
+        b.onclick = () => { box.remove(); waiting = null; if (k === 'allow') tally.allowed++; else if (k === 'skip') tally.skipped++; resolve(k); };
         row.append(b);
       }
       box.append(row);
@@ -482,6 +497,8 @@ async function doTask(task, opts = {}) {
     toggleBusy(false);
     card.querySelector('.spin')?.remove();
     statusEl.textContent = res.done ? 'Finished' : res.stopped ? 'Stopped' : res.exhausted ? 'Paused' : 'Ended';
+    track('doit_end', { outcome: res.done ? 'done' : res.stopped ? 'stopped' : res.exhausted ? 'exhausted' : 'error',
+      steps: tally.steps, secs: (Date.now() - tally.t0) / 1000, approvals: tally.approvals, allowed: tally.allowed, skipped: tally.skipped });
     if (res.stopped && !final) ui.done('Stopped.');
     messages.push({ role: 'assistant', text: final || statusEl.textContent });
     card.querySelector('.answer-instead')?.remove();

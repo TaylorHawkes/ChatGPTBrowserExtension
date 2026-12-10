@@ -662,6 +662,46 @@ def agent_screenshots_setting_off():
     T.sweval("() => chrome.storage.sync.get('settings').then(({settings}) => chrome.storage.sync.set({settings: {...settings, agentScreenshots: true}}))")
 
 
+@test
+def usage_counts_are_opt_in_and_content_free():
+    """Nothing is sent before the user says yes; queued counts go out on yes; payloads hold no content."""
+    sent = []
+    def grab(route):
+        sent.append(route.request.post_data or '')
+        route.fulfill(status=204, body='')
+    T.ctx.route('https://chatgptbrowserextension.com/api/e', grab)
+    T.sweval("() => chrome.storage.local.remove(['statsOptIn', 'statsQueue', 'installId'])")
+    T.sweval("() => chrome.storage.local.set({welcomed: true})")
+    page, panel, tid = T.panel_for(PAGES + '/article.html')
+    ask(panel, 'What is this page about?')
+    queued = T.sweval("() => chrome.storage.local.get('statsQueue').then(s => s.statsQueue || [])")
+    assert not sent, sent
+    assert any(e['e'] == 'ask' for e in queued) and any(e['e'] == 'answer' for e in queued), queued
+    assert panel.is_visible('#statsAsk'), 'opt-in question not shown'
+    panel.click('#statsYes')
+    panel.wait_for_timeout(800)
+    ask(panel, 'And who is quoted?')
+    panel.wait_for_timeout(800)
+    assert sent, 'nothing sent after yes'
+    allowed = {'e', 'p', 'v', 't', 'id'}
+    for raw in sent:
+        for ev in json.loads(raw):
+            assert set(ev) <= allowed, ev
+            assert not any(isinstance(v, str) and len(v) > 20 for v in ev['p'].values()), ev
+    blob = ' '.join(sent)
+    for leak in ('Honeybee', 'quoted', 'article.html', 'What is this page', 'Ortiz'):
+        assert leak not in blob, leak
+    assert not panel.is_visible('#statsAsk')
+    # Turning it off stops sending and drops the ID.
+    T.sweval("() => chrome.storage.local.set({statsOptIn: false})")
+    n = len(sent)
+    ask(panel, 'One more question?')
+    panel.wait_for_timeout(800)
+    assert len(sent) == n, sent[n:]
+    T.ctx.unroute('https://chatgptbrowserextension.com/api/e')
+    page.close(); panel.close()
+
+
 def main():
     flt = sys.argv[1] if len(sys.argv) > 1 else ''
     procs, servers = start_servers()

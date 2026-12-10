@@ -1,3 +1,5 @@
+import { track, setOptIn } from './stats.js';
+
 const $ = id => document.getElementById(id);
 const DEFAULT_PROMPTS = [
   { name: 'Summarize', prompt: 'Summarize this page in a few bullet points.' },
@@ -12,6 +14,7 @@ async function load() {
   settings = { contextMenu: true, fontSize: 'm', agentScreenshots: true, ...s.settings };
   if (!settings.prompts) settings.prompts = DEFAULT_PROMPTS.map(p => ({ ...p }));
   $('agentScreenshots').checked = settings.agentScreenshots !== false;
+  $('statsOptIn').checked = (await chrome.storage.local.get('statsOptIn')).statsOptIn === true;
   $('contextMenu').checked = settings.contextMenu;
   $('fontSize').value = settings.fontSize;
   renderPrompts();
@@ -31,6 +34,7 @@ async function save(note = 'Saved') {
 }
 
 $('agentScreenshots').onchange = () => { settings.agentScreenshots = $('agentScreenshots').checked; save(); };
+$('statsOptIn').onchange = () => setOptIn($('statsOptIn').checked);
 $('agentModel').onchange = () => { settings.agentModel = $('agentModel').value; save(); };
 $('contextMenu').onchange = () => { settings.contextMenu = $('contextMenu').checked; save(); };
 $('fontSize').onchange = () => { settings.fontSize = $('fontSize').value; save(); };
@@ -90,6 +94,7 @@ $('saveKey').onclick = async () => {
     return;
   }
   await chrome.storage.local.set({ apiKey: key });
+  track('signin_ok', { method: 'apikey' });
   await chrome.storage.local.remove('models');
   $('key').value = '';
   renderKey();

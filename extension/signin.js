@@ -1,8 +1,11 @@
 import { ORIGINS, endpoints } from './auth.js';
+import { setOptIn } from './stats.js';
 
 const $ = id => document.getElementById(id);
 
 $('go').onclick = go;
+$('statsYes').onclick = async () => { await setOptIn(true); $('statsAsk').hidden = true; };
+$('statsNo').onclick = async () => { await setOptIn(false); $('statsAsk').hidden = true; };
 $('again').onclick = go;
 async function go() {
   $('error').hidden = true;
@@ -20,7 +23,8 @@ function showError(msg) {
 }
 
 async function render() {
-  const { account, authStatus } = await chrome.storage.local.get(['account', 'authStatus']);
+  const { account, authStatus, statsOptIn } = await chrome.storage.local.get(['account', 'authStatus', 'statsOptIn']);
+  $('statsAsk').hidden = statsOptIn !== undefined;
   const state = account ? 'signed_in' : authStatus?.state;
   $('start').hidden = state === 'pending' || !!account;
   $('pending').hidden = state !== 'pending' || !!account;

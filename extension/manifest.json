@@ -1,7 +1,7 @@
 {
   "name": "ChatGPT Browser Extension",
   "description": "ChatGPT in a sidebar on every page: ask about the page, compare tabs, and let ChatGPT do things in your browser.",
-  "version": "3.3.0",
+  "version": "3.4.0",
   "homepage_url": "https://chatgptbrowserextension.com/",
   "manifest_version": 3,
   "minimum_chrome_version": "116",

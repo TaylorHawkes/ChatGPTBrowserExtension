@@ -9,6 +9,8 @@
 // listen on a port, so we open the sign-in in a tab and read the code from the
 // tab's URL when it reaches the redirect address (nothing needs to answer it).
 
+import { track, signinCode } from './stats.js';
+
 const PROD = { auth: 'https://auth.openai.com', api: 'https://api.openai.com/v1' };
 const SCOPES = 'openid profile email offline_access resource.invoke chatgpt.tokens.use.direct';
 const PLAN_SCOPE = 'chatgpt.tokens.use.direct';
@@ -88,6 +90,7 @@ export async function startSignIn() {
   const tab = await chrome.tabs.create({ url: `${ep.auth}/api/accounts/authorize?${params}` });
   await chrome.storage.session.set({ pendingAuth: { state, nonce, verifier, tabId: tab.id, clientId: clientId || null, fromSync: !!fromSync, startedAt: Date.now() } });
   await setStatus({ state: 'pending' });
+  track('signin_start', { method: 'chatgpt' });
 }
 
 // Step 2: the sign-in tab reached the redirect address. Called from tabs.onUpdated.
@@ -104,6 +107,7 @@ export async function maybeFinish(tabId, url) {
     // a different ChatGPT account). Forget it so the next try registers fresh.
     if (p.fromSync) { await chrome.storage.local.remove('clientId'); await saveSynced({ clientId: null }); }
     await setStatus({ state: 'error', message: e.message || String(e) });
+    track('signin_fail', { method: 'chatgpt', code: signinCode(e.message || String(e)) });
   }
   return true;
 }
@@ -144,6 +148,7 @@ async function finish(p, qs) {
   const { welcomed } = await chrome.storage.local.get('welcomed');
   await chrome.storage.local.set({ account, welcomed: welcomed || false });
   await setStatus({ state: 'signed_in' });
+  track('signin_ok', { method: 'chatgpt' });
 }
 
 async function tokenRequest(ep, fields) {
