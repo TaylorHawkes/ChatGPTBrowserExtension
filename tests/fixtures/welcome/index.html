@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="robots" content="noindex">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Installed – ChatGPT Browser Extension</title>
+<link rel="icon" href="/logo.png" type="image/png">
+<style>
+@font-face{font-family:Inter;src:url(/fonts/inter-latin.woff2) format('woff2');font-weight:100 900;font-display:swap}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;font:17px/1.55 Inter,system-ui,sans-serif;color:#0f172a;
+background:radial-gradient(1000px 520px at 50% 0%,#fff 0%,#f2f7f4 60%,#e9f2ee 100%)}
+main{max-width:560px;padding:32px 24px;text-align:center}
+.logo{width:84px;height:84px;border-radius:22px;background:#fff;box-shadow:0 14px 34px rgba(16,80,60,.14);display:grid;place-items:center;margin:0 auto 26px}
+.logo img{width:62px}
+h1{font-size:34px;letter-spacing:-.03em;line-height:1.15;margin:0 0 10px}
+p{margin:0 0 10px;color:#475569}
+.spin{width:22px;height:22px;border:3px solid #cfe3da;border-top-color:#2b9179;border-radius:50%;margin:22px auto 0;animation:s .8s linear infinite}
+@keyframes s{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.spin{animation:none}}
+#manual{display:none;margin-top:18px;text-align:left;background:#fff;border:1px solid #dbe7e1;border-radius:14px;padding:18px 20px}
+#manual ol{margin:8px 0 0;padding-left:20px}#manual li{margin:6px 0}
+kbd{font:600 14px Inter,sans-serif;background:#f1f5f9;border:1px solid #cbd5e1;border-radius:6px;padding:1px 6px}
+</style>
+<script src="/js/ga.js" async></script>
+</head><body><main>
+<div class="logo"><img src="/logo.png" alt=""></div>
+<h1>Installed. Nice!</h1>
+<p id="status">Taking you to sign in…</p>
+<div class="spin" id="spin" aria-hidden="true"></div>
+<div id="manual">
+<b>Finish setup in the extension:</b>
+<ol><li>Click the extension's icon in your Chrome toolbar (or press <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd>).</li>
+<li>Choose <b>Sign in with ChatGPT</b>. It uses your own ChatGPT plan, free or paid.</li></ol>
+</div>
+</main>
+<script>
+// Counted as a visit in our site analytics, then hands this tab back to the extension's own sign-in page.
+// Nothing is read from the extension; it just switches this tab to its sign-in page.
+(function () {
+  var q = new URLSearchParams(location.search), id = q.get('x');
+  if (!/^[a-p]{32}$/.test(id || '')) id = 'nhddlbkakdlmkogdnmbadepphblklknl';
+  var done = false;
+  function manual() { document.getElementById('spin').style.display = 'none'; document.getElementById('status').textContent = 'One more step:'; document.getElementById('manual').style.display = 'block'; }
+  function go() {
+    if (done) return; done = true;
+    try {
+      chrome.runtime.sendMessage(id, { type: 'welcome-continue' }, function (r) {
+        if (chrome.runtime.lastError || !r || !r.ok) manual();
+      });
+    } catch (e) { manual(); }
+  }
+  try { new PerformanceObserver(function (l) { l.getEntries().forEach(function (e) { if (e.name.indexOf('/g/collect') >= 0) setTimeout(go, 150); }); }).observe({ type: 'resource', buffered: true }); } catch (e) {}
+  setTimeout(go, 1200);
+})();
+</script>
+</body></html>

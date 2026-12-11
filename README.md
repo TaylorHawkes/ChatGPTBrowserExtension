@@ -13,13 +13,24 @@ ChatGPT in a sidebar on every page, powered by **your own ChatGPT account**. Ask
 
 ## Your account, your data
 
-The extension signs in with **Sign in with ChatGPT** (OpenAI's OAuth for apps, ChatGPT Plus or Pro), or an OpenAI API key you paste in Settings. Your browser talks to OpenAI directly: there is no server in the middle, and nothing you ask or read is sent to us. Usage counts against your ChatGPT plan's allowance for connected apps; you can check it at chatgpt.com → Settings → Usage.
+Works with **any ChatGPT account, including free**. Plus and Pro accounts connect with **Sign in with ChatGPT** (OpenAI's OAuth for apps). Free accounts connect through ChatGPT's own sign-in for apps (OpenAI's page says "Codex") and use the free plan's monthly allowance. You can also paste an OpenAI API key in Settings. Your browser talks to OpenAI directly: there is no server in the middle, and nothing you ask or read is sent to us.
+
+## Guides
+
+- [How to add ChatGPT to Chrome](https://chatgptbrowserextension.com/guides/add-chatgpt-to-chrome/)
+- [How to make ChatGPT summarize a web page](https://chatgptbrowserextension.com/guides/chatgpt-summarize-web-page/)
+- [Can ChatGPT fill out forms for you?](https://chatgptbrowserextension.com/guides/chatgpt-fill-out-forms/)
+- [ChatGPT agent Chrome extension](https://chatgptbrowserextension.com/chatgpt-agent-chrome-extension/)
+- [ChatGPT sidebar extension](https://chatgptbrowserextension.com/chatgpt-sidebar/)
+- [ChatGPT Atlas on Windows: what works today](https://chatgptbrowserextension.com/guides/chatgpt-atlas-windows/)
+- [The best ChatGPT Chrome extensions](https://chatgptbrowserextension.com/compare/best-chatgpt-chrome-extensions/)
+- [ChatGPT Atlas alternatives](https://chatgptbrowserextension.com/compare/chatgpt-atlas-alternatives/)
 
 ## Install from source
 
 1. Clone this repo.
 2. Go to `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick the `extension/` folder.
-3. A sign-in page opens: click **Continue with ChatGPT**.
+3. A sign-in page opens: pick your ChatGPT plan (Free, or Plus/Pro) and follow the steps.
 
 No build step: it's plain JavaScript (Manifest V3).
 

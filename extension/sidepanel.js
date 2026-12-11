@@ -64,12 +64,22 @@ async function renderAccount() {
   const plan = $('plan');
   plan.replaceChildren();
   if (account) {
-    plan.append(text('span', `Using ChatGPT plan · ${account.email || 'signed in'} · `));
-    const a = text('a', 'Manage usage');
-    a.href = 'https://chatgpt.com/settings/usage';
-    a.target = '_blank';
-    plan.append(a);
-    if (!welcomed) $('welcome').hidden = false;
+    const free = account.method === 'free';
+    plan.append(text('span', `${free ? 'ChatGPT Free' : 'Using ChatGPT plan'} · ${account.email || 'signed in'}${free ? '' : ' · '}`));
+    if (!free) {
+      const a = text('a', 'Manage usage');
+      a.href = 'https://chatgpt.com/settings/usage';
+      a.target = '_blank';
+      plan.append(a);
+    }
+    if (!welcomed) {
+      if (free) {
+        $('welcome').querySelector('h2').textContent = "You're all set with ChatGPT Free";
+        $('welcome').querySelector('p').textContent = "Ask about any page, or have it do things for you. It's included with your free plan, and OpenAI's monthly allowance is plenty for everyday use.";
+        $('welcome').querySelectorAll('p')[1].hidden = true;
+      }
+      $('welcome').hidden = false;
+    }
   } else if (apiKey) {
     plan.append(text('span', 'Using your OpenAI API key'));
   }
@@ -352,19 +362,25 @@ function answerTools(answer) {
 }
 
 // ---- Errors ----
+// Free accounts (connected through Codex) need chatgpt.com access and have a monthly allowance.
+let freeAccount = false;
+const syncFree = () => chrome.storage.local.get('account').then(({ account }) => { freeAccount = account?.method === 'free'; });
+syncFree();
+chrome.storage.onChanged.addListener((c, area) => { if (area === 'local' && c.account) syncFree(); });
 function errorCard(m, q) {
   if (m.code === 'signed_out' || m.code === 'unauthorized') { renderAccount(); return notice(m.message, 'Sign in').querySelector('button').onclick = () => chrome.runtime.sendMessage({ type: 'open-signin' }); }
   if (m.code === 'no_permission') {
     const c = notice(m.message, 'Allow');
     c.querySelector('button').onclick = async () => {
-      if (await chrome.permissions.request({ origins: ['https://api.openai.com/*'] }).catch(() => false)) { c.remove(); send(q); }
+      const origin = freeAccount ? 'https://chatgpt.com/*' : 'https://api.openai.com/*';
+      if (await chrome.permissions.request({ origins: [origin] }).catch(() => false)) { c.remove(); send(q); }
     };
     return;
   }
   if (m.code === 'rate_limit') {
     // Out of the plan's app allowance: show where to check it, and offer chatgpt.com meanwhile.
-    const c = notice(m.message, 'Check usage');
-    c.querySelector('button').onclick = () => window.open('https://chatgpt.com/settings/usage', '_blank');
+    const c = notice(m.message, freeAccount ? 'See ChatGPT Plus' : 'Check usage');
+    c.querySelector('button').onclick = () => window.open(freeAccount ? 'https://chatgpt.com/#pricing' : 'https://chatgpt.com/settings/usage', '_blank');
     const alt = text('button', 'Ask in ChatGPT instead');
     alt.className = 'btn';
     alt.onclick = () => window.open('https://chatgpt.com/?q=' + encodeURIComponent(q), '_blank');

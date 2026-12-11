@@ -48,7 +48,7 @@ async function renderAccount() {
   const { account } = await chrome.storage.local.get('account');
   $('acctIn').hidden = !account;
   $('acctOut').hidden = !!account;
-  if (account) $('email').textContent = account.email || 'your account';
+  if (account) $('email').textContent = (account.email || 'your account') + (account.method === 'free' ? ' (free plan)' : '');
 }
 
 // ---- Saved prompts ----

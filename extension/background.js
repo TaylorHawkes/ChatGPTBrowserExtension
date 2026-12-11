@@ -13,8 +13,15 @@ chrome.tabs.onUpdated.addListener((tabId, info) => {
 // ---- Install / startup ----
 chrome.runtime.onInstalled.addListener(async ({ reason }) => {
   if (reason === 'install') {
-    chrome.tabs.create({ url: chrome.runtime.getURL('signin.html?welcome=1') });
     chrome.storage.local.set({ installedAt: Date.now() });
+    // Open the welcome page on our website (counted like any site visit), which hands the tab
+    // straight back to the extension's sign-in page. If the site doesn't answer in time, go there directly.
+    const v = chrome.runtime.getManifest().version;
+    const tab = await chrome.tabs.create({ url: `${SITE}/welcome/?v=${v}&x=${chrome.runtime.id}` }).catch(() => null);
+    if (tab) {
+      await chrome.storage.session.set({ welcomeTab: tab.id }).catch(() => {});
+      setTimeout(() => toSignin(tab.id, 'timeout'), 8000);
+    } else chrome.tabs.create({ url: SIGNIN_WELCOME });
   }
   // v3.1 dropped the Google results panel; clear its old setting.
   if (reason === 'update') chrome.storage.sync.remove(['trigger', 'enable_keypress']).catch(() => {});
@@ -74,6 +81,28 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
   else if (info.menuItemId === 'summarize') openPanel(tab.id, { prompt: 'Summarize this page.', usePage: true });
 });
 
+const SITE = 'https://chatgptbrowserextension.com';
+const SIGNIN_WELCOME = chrome.runtime.getURL('signin.html?welcome=1');
+
+// Turn the install tab into the sign-in page, once.
+async function toSignin(tabId, why) {
+  const { welcomeTab } = await chrome.storage.session.get('welcomeTab').catch(() => ({}));
+  if (welcomeTab !== tabId) return;                 // already handled
+  await chrome.storage.session.remove('welcomeTab').catch(() => {});
+  const ok = await chrome.tabs.update(tabId, { url: SIGNIN_WELCOME, active: true }).then(() => true, () => false);
+  if (!ok && why === 'timeout') chrome.tabs.create({ url: SIGNIN_WELCOME });   // the tab was closed
+}
+
+// Our website's welcome page asks to continue to sign-in. Only that page, only that request.
+chrome.runtime.onMessageExternal.addListener((msg, sender, reply) => {
+  const fromWelcome = sender.origin === SITE && (sender.url || '').startsWith(SITE + '/welcome/') && sender.tab;
+  if (fromWelcome && msg?.type === 'welcome-continue') {
+    toSignin(sender.tab.id, 'site').then(() => reply({ ok: true }));
+    return true;
+  }
+  reply({ ok: false });
+});
+
 // ---- Messages ----
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   (async () => {
@@ -85,7 +114,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         if (tab) chrome.tabs.update(tab.id, { active: true }); else chrome.tabs.create({ url });
         return { ok: true };
       }
-      case 'start-signin': await startSignIn(); return { ok: true };
+      case 'start-signin': await startSignIn(msg.method === 'free' ? 'free' : 'chatgpt'); return { ok: true };
       case 'signout': await signOut(); return { ok: true };
       case 'open-options': chrome.runtime.openOptionsPage(); return { ok: true };
       case 'open-panel': if (sender.tab) openPanel(sender.tab.id, msg.pending); return { ok: true };

@@ -11,28 +11,40 @@ async function credentials() {
   const account = await getAccount();
   if (account) {
     const token = await accessToken();
-    if (token) return { kind: 'chatgpt', token };
+    if (token) return { kind: 'chatgpt', token, free: account.method === 'free', accountId: account.accountId };
   }
   const { apiKey } = await chrome.storage.local.get('apiKey');
   if (apiKey) return { kind: 'apikey', token: apiKey };
   throw new LlmError('signed_out', 'Sign in with ChatGPT to get answers.');
 }
 
-async function hasApiAccess(ep) {
+async function hasApiAccess(ep, cred) {
   if (ep.dev) return true;
-  return chrome.permissions.contains({ origins: ['https://api.openai.com/*'] });
+  return chrome.permissions.contains({ origins: [cred?.free ? 'https://chatgpt.com/*' : 'https://api.openai.com/*'] });
+}
+
+// Where requests go, and the headers they need. Free accounts use ChatGPT's
+// Codex endpoint, which also wants the ChatGPT account ID.
+function route(ep, cred) {
+  const headers = { authorization: `Bearer ${cred.token}` };
+  if (!cred.free) return { base: ep.api, headers };
+  if (cred.accountId) headers['chatgpt-account-id'] = cred.accountId;
+  headers.originator = 'chatgpt_browser_extension';
+  return { base: ep.freeApi, headers, free: true };
 }
 
 // Models the user can call. The list is cached for a day.
 export async function listModels(force = false) {
   const { models } = await chrome.storage.local.get('models');
-  if (!force && models?.at > Date.now() - 86400000 && models.ids?.length) return models.ids;
+  const isFree = (await getAccount())?.method === 'free';
+  if (!force && models?.at > Date.now() - 86400000 && models.ids?.length && !!models.free === isFree) return models.ids;
   const ep = await endpoints();
   const cred = await credentials();
-  let r = await fetch(`${ep.api}/models`, { headers: { authorization: `Bearer ${cred.token}`, accept: 'application/json' } });
+  const modelsUrl = cred.free ? `${ep.freeApi}/models?client_version=1.0.0` : `${ep.api}/models`;
+  let r = await fetch(modelsUrl, { headers: { ...route(ep, cred).headers, accept: 'application/json' } });
   if ((r.status === 400 || r.status === 401) && cred.kind === 'chatgpt') {
     const token = await accessToken(true);
-    if (token) r = await fetch(`${ep.api}/models`, { headers: { authorization: `Bearer ${token}`, accept: 'application/json' } });
+    if (token) r = await fetch(modelsUrl, { headers: { ...route(ep, { ...cred, token }).headers, accept: 'application/json' } });
   }
   if (!r.ok) throw await apiError(r);
   const data = await r.json();
@@ -45,10 +57,12 @@ export async function listModels(force = false) {
     .filter(m => m.id && (!m.visibility || m.visibility === 'list'))
     .map(m => m.id)
     .filter(id => cred.kind === 'chatgpt' || /^(gpt|o\d)/.test(id))
-    .filter(id => !/(audio|realtime|tts|transcribe|image|embedding|search-preview|moderation|dall-e|whisper|codex)/.test(id));
-  await chrome.storage.local.set({ models: { ids, at: Date.now() } });
+    .filter(id => !/(audio|realtime|tts|transcribe|image|embedding|search-preview|moderation|dall-e|whisper|codex|reserve)/.test(id));
+  await chrome.storage.local.set({ models: { ids, at: Date.now(), free: !!cred.free } });
   return ids;
 }
+
+const ver = id => (id.match(/(\d+(?:\.\d+)?)/) || [0, 0])[1] * 1;
 
 // Pick the model for a kind of task: "fast" for Google answers and rewrites,
 // "smart" for page chat. The user can override both in settings.
@@ -57,10 +71,16 @@ export async function pickModel(kind) {
   const chosen = kind === 'fast' ? settings.fastModel : kind === 'agent' ? (settings.agentModel || settings.chatModel) : settings.chatModel;
   let ids = await listModels().catch(() => []);
   if (chosen && (!ids.length || ids.includes(chosen))) return chosen;
+  const account = await getAccount();
+  if (account?.method === 'free') {
+    // Free accounts get a monthly allowance. The "luna" models are fast and
+    // use far less of it than the larger ones, so use them for everything.
+    const luna = ids.filter(id => /luna/i.test(id)).sort((a, b) => ver(b) - ver(a));
+    return luna[0] || ids[0] || 'gpt-6-luna';
+  }
   if (!ids.length) return 'gpt-6.2-sol';
   // API keys list every model in no set order, including special-purpose
   // ones. Keep general chat models and put the newest version first.
-  const ver = id => (id.match(/(\d+(?:\.\d+)?)/) || [0, 0])[1] * 1;
   const general = ids.filter(id => /^(gpt|o\d)/i.test(id) && !/healthcare|audio|realtime|transcribe|tts|search|embed|image|moderation|codex|instruct|\d{4}-\d{2}-\d{2}/i.test(id));
   if (general.length) ids = general.sort((a, b) => ver(b) - ver(a));
   // "Sol" models are OpenAI's fast everyday models; "mini" style names are
@@ -74,11 +94,20 @@ export async function pickModel(kind) {
 // ChatGPT gives apps like this one their own allowance, separate from chatgpt.com.
 const LIMIT_MSG = "You've reached your ChatGPT plan's usage limit for apps like this one. It's separate from chatgpt.com, which still works, and resets within a few hours. To keep going now, you can add an OpenAI API key in Settings.";
 
-async function apiError(r) {
+// Free accounts have a monthly allowance; say when it comes back.
+function freeLimitMsg(err = {}) {
+  const at = err.resets_at ? err.resets_at * 1000 : err.resets_in_seconds ? Date.now() + err.resets_in_seconds * 1000 : 0;
+  const when = at ? ` It comes back on ${new Date(at).toLocaleDateString(undefined, { month: 'long', day: 'numeric' })}.` : '';
+  return `You've used this month's free ChatGPT allowance for apps.${when} ChatGPT Plus gives you much more, or you can add an OpenAI API key in Settings.`;
+}
+
+async function apiError(r, free = false) {
   let body = {};
   try { body = await r.json(); } catch {}
   const code = body.error?.code || body.error?.type || body.code || '';
-  const msg = body.error?.message || body.message || '';
+  const msg = body.error?.message || body.message || body.detail || '';
+  if (free && (r.status === 429 || /usage_limit/.test(code) || /usage limit/i.test(msg)))
+    return new LlmError('rate_limit', freeLimitMsg(body.error));
   if (code === 'subscription_sharing_user_not_eligible')
     return new LlmError('not_eligible', 'Your ChatGPT plan can\'t be used in other apps yet. ChatGPT Plus or Pro is required.');
   if (/usage limit/i.test(msg) || /usage_limit|rate_limit/.test(code))
@@ -95,8 +124,8 @@ async function apiError(r) {
 // Stream a response. Yields text deltas. `input` is a Responses API input array.
 export async function* streamResponse({ instructions, input, kind = 'smart', webSearch = false, signal }) {
   const ep = await endpoints();
-  if (!(await hasApiAccess(ep))) throw new LlmError('no_permission', 'Allow the extension to reach OpenAI to continue.');
   let cred = await credentials();
+  if (!(await hasApiAccess(ep, cred))) throw new LlmError('no_permission', 'Allow the extension to reach OpenAI to continue.');
   const model = await pickModel(kind);
   let opts = { webSearch, reasoning: kind === 'fast' || kind === 'agent', cacheKey: true };
   let retriedAuth = false;
@@ -108,14 +137,15 @@ export async function* streamResponse({ instructions, input, kind = 'smart', web
     if (opts.cacheKey) body.prompt_cache_key = `cbe-${kind}`;
     if (opts.webSearch) body.tools = [{ type: 'web_search' }];
     const t0 = Date.now();
-    const r = await fetch(`${ep.api}/responses`, {
+    const rt = route(ep, cred);
+    const r = await fetch(`${rt.base}/responses`, {
       method: 'POST',
-      headers: { authorization: `Bearer ${cred.token}`, 'content-type': 'application/json', accept: 'text/event-stream' },
+      headers: { ...rt.headers, 'content-type': 'application/json', accept: 'text/event-stream' },
       body: JSON.stringify(body),
       signal,
     });
     if (!r.ok) {
-      const err = await apiError(r);
+      const err = await apiError(r, cred.free);
       // A ChatGPT-plan token that OpenAI has invalidated early comes back as a
       // bare "400 Bad Request" rather than 401. Refresh once and retry.
       const staleToken = err.status === 400 && /^bad request$/i.test((err.raw || '').trim());
@@ -130,13 +160,13 @@ export async function* streamResponse({ instructions, input, kind = 'smart', web
       if (err.status === 400 && opts.cacheKey && /prompt_cache_key/i.test(err.raw || '')) { opts.cacheKey = false; continue; }
       throw err;
     }
-    try { yield* readSse(r.body); } finally { usage.modelMs += Date.now() - t0; }
+    try { yield* readSse(r.body, cred.free); } finally { usage.modelMs += Date.now() - t0; }
     return;
   }
   throw new LlmError('failed', 'Something went wrong. Please try again.');
 }
 
-async function* readSse(stream) {
+async function* readSse(stream, free = false) {
   const reader = stream.getReader();
   const dec = new TextDecoder();
   let buf = '';
@@ -158,7 +188,7 @@ async function* readSse(stream) {
       else if (ev.type === 'response.completed') { done = true; recordUsage(ev.response?.usage); }
       else if (ev.type === 'response.failed' || ev.type === 'error') {
         const m = ev.response?.error?.message || ev.error?.message || ev.message || 'The answer failed. Please try again.';
-        if (/usage limit/i.test(m)) throw new LlmError('rate_limit', LIMIT_MSG);
+        if (/usage limit|usage_limit/i.test(m)) throw new LlmError('rate_limit', free ? freeLimitMsg(ev.response?.error || ev.error) : LIMIT_MSG);
         throw new LlmError('failed', m);
       }
     }

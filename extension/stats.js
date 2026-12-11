@@ -10,7 +10,7 @@ const ENDPOINT = 'https://chatgptbrowserextension.com/api/e';
 
 // Allowed values for each property. Numbers are clamped; anything else is dropped.
 const ALLOWED = {
-  method: ['chatgpt', 'apikey'],
+  method: ['chatgpt', 'free', 'apikey'],
   code: ['denied', 'permission', 'state', 'network', 'not_eligible', 'expired', 'signed_out', 'unauthorized',
          'rate_limit', 'no_permission', 'bad_request', 'server', 'other'],
   via: ['typed', 'quick', 'menu', 'routed', 'forced'],

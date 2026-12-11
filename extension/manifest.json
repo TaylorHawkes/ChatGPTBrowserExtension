@@ -1,7 +1,7 @@
 {
   "name": "ChatGPT Browser Extension",
   "description": "ChatGPT in a sidebar on every page: ask about the page, compare tabs, and let ChatGPT do things in your browser.",
-  "version": "3.4.0",
+  "version": "3.5.1",
   "homepage_url": "https://chatgptbrowserextension.com/",
   "manifest_version": 3,
   "minimum_chrome_version": "116",
@@ -21,7 +21,9 @@
   "optional_host_permissions": [
     "https://auth.openai.com/*",
     "https://api.openai.com/*",
+    "https://chatgpt.com/*",
     "http://127.0.0.1/*",
+    "http://localhost/*",
     "<all_urls>"
   ],
   "background": {
@@ -53,5 +55,10 @@
         "<all_urls>"
       ]
     }
-  ]
+  ],
+  "externally_connectable": {
+    "matches": [
+      "https://chatgptbrowserextension.com/*"
+    ]
+  }
 }

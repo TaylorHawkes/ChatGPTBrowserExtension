@@ -83,8 +83,22 @@ def sign_in():
 
 @test
 def install_opens_welcome():
-    pages = [p.url for p in T.ctx.pages]
-    assert any('signin.html' in u for u in pages), pages
+    # Install opens our website's welcome page, which hands the same tab to the extension's sign-in page
+    # well before the 8 s fallback would. (Read each tab's real address: Playwright's page.url can lag
+    # behind a navigation into an extension page.)
+    def hrefs():
+        out = []
+        for p in T.ctx.pages:
+            try: out.append(p.evaluate('location.href'))
+            except Exception: out.append(p.url)
+        return out
+    t0 = time.time()
+    while time.time() - t0 < 6 and not any('signin.html?welcome=1' in u for u in hrefs()):
+        time.sleep(0.2)
+    urls = hrefs()
+    assert any('signin.html?welcome=1' in u for u in urls), urls
+    assert time.time() - T.launched < 7.5, f'handoff took {time.time() - T.launched:.1f}s'
+    assert not any('chatgptbrowserextension.com/welcome' in u for u in urls), urls   # same tab, not an extra one
 
 
 @test
@@ -702,14 +716,142 @@ def usage_counts_are_opt_in_and_content_free():
     page.close(); panel.close()
 
 
+# ---------------------------------------------------------------- free ChatGPT accounts
+
+def signout():
+    p = T.ctx.new_page()
+    p.goto(T.url('options.html'))
+    if p.is_visible('#signOut'):
+        p.click('#signOut')
+        p.wait_for_selector('#acctOut:not([hidden])')
+    p.close()
+
+
+@test
+def free_plan_official_signin_offers_free_route():
+    # OpenAI refuses free accounts at the code exchange: explain and offer the free route, no raw error.
+    signout()
+    mock('/__reset', {})
+    mock('/__mode', {'free_plan': True})
+    p = T.ctx.new_page()
+    p.goto(T.url('signin.html'))
+    p.click('#go')
+    p.wait_for_selector('#free:not([hidden])', timeout=15000)
+    assert p.is_visible('#freeWhy') and 'ChatGPT Free' in p.inner_text('#freeWhy')
+    assert not p.is_visible('#start') and not p.is_visible('#error'), p.inner_text('body')
+    body = p.inner_text('#free')
+    for must in ('Codex', 'phone', 'free plan', 'password stays with OpenAI'):
+        assert must in body, must
+    assert 'invalid_grant' not in p.inner_text('body')
+    assert not T.local('account').get('account')
+    # Continue: the Codex sign-in, then connected on the free plan.
+    p.click('#freeGo')
+    p.wait_for_selector('#done:not([hidden])', timeout=15000)
+    assert 'ChatGPT Free' in p.inner_text('.who'), p.inner_text('.who')
+    a = T.local('account')['account']
+    assert a['method'] == 'free' and a['accountId'] == 'acct-free-1' and a['plan'] == 'free' and a['refreshToken'], a
+    log = mock('/__log')
+    authz = [e for e in log if e['path'].startswith('/oauth/authorize')][-1]['query']
+    assert authz['client_id'] == 'app_EMoamEEZ73f0CkXaXp7hrann' and authz['redirect_uri'] == 'http://localhost:1455/auth/callback', authz
+    assert authz['originator'] == 'chatgpt_browser_extension' and authz['code_challenge_method'] == 'S256'
+    tok = [e for e in log if e['path'] == '/oauth/token'][-1]['form']
+    assert tok['grant_type'] == 'authorization_code' and tok['client_id'] == 'app_EMoamEEZ73f0CkXaXp7hrann'
+    assert not any('authorize' in x.url or 'localhost:1455' in x.url for x in T.ctx.pages)
+    p.close()
+
+
+@test
+def free_account_answers_via_codex():
+    T.sweval("() => chrome.storage.local.set({welcomed: true})")
+    page, panel, tid = T.panel_for(PAGES + '/article.html')
+    T.free = (page, panel, tid)
+    assert 'ChatGPT Free' in panel.inner_text('#plan'), panel.inner_text('#plan')
+    before = len(mock('/__log'))
+    ask(panel, 'What is this page about?')
+    assert panel.locator('.msg.assistant').count() >= 1 and not panel.locator('.notice').count(), panel.inner_text('#log')
+    new = mock('/__log')[before:]
+    calls = [e for e in new if e['path'] == '/codex/responses']
+    assert calls and not any(e['path'] == '/v1/responses' for e in new), [e['path'] for e in new]
+    c = calls[-1]
+    assert c['acct'] == 'acct-free-1' and c['originator'] == 'chatgpt_browser_extension', c
+    assert c['body']['model'] == 'gpt-6-luna', c['body']['model']
+
+
+@test
+def free_account_limit_message():
+    page, panel, tid = T.free
+    panel.click('#newChat')
+    ask(panel, 'TRIGGER_429 please')
+    n = panel.inner_text('.notice')
+    assert "this month's free ChatGPT allowance" in n and 'comes back on' in n, n
+    assert panel.locator('.notice button', has_text='See ChatGPT Plus').count() == 1
+    assert panel.locator('.notice button', has_text='Ask in ChatGPT instead').count() == 1
+
+
+@test
+def free_account_token_refresh():
+    T.sweval("() => chrome.storage.local.get('account').then(({account}) => chrome.storage.local.set({account: {...account, expiresAt: Date.now() - 1000}}))")
+    before = len(mock('/__log'))
+    page, panel, tid = T.free
+    panel.click('#newChat')
+    ask(panel, 'after expiry')
+    new = mock('/__log')[before:]
+    ref = [e for e in new if e['path'] == '/oauth/token' and e['form']['grant_type'] == 'refresh_token']
+    assert ref and ref[-1]['form']['client_id'] == 'app_EMoamEEZ73f0CkXaXp7hrann', new
+    assert 'refreshed' in [e for e in new if e['path'] == '/codex/responses'][-1]['auth']
+    a = T.local('account')['account']
+    assert a['method'] == 'free' and a['accountId'] == 'acct-free-1'
+    page.close(); panel.close()
+
+
+@test
+def free_link_and_back_on_signin_page():
+    signout()
+    mock('/__reset', {})
+    p = T.ctx.new_page()
+    p.goto(T.url('signin.html'))
+    assert 'every plan' in p.inner_text('.need') and 'Free' in p.inner_text('#freeLink')
+    p.click('#freeLink')
+    p.wait_for_selector('#free:not([hidden])')
+    assert not p.is_visible('#freeWhy')
+    assert p.inner_text('#title') == 'Set up with ChatGPT Free'
+    p.click('#freeBack')
+    p.wait_for_selector('#start:not([hidden])')
+    # Signing out of a free account leaves the regular sign-in working as before.
+    p.click('#go')
+    p.wait_for_selector('#done:not([hidden])', timeout=15000)
+    a = T.local('account')['account']
+    assert a.get('method') != 'free' and a['clientId'].startswith('oaiapp_'), a
+    assert 'Free' not in p.inner_text('.who')
+    p.close()
+
+
+@test
+def free_back_then_plus_on_free_account_still_explains():
+    # Peek at Free, go back, pick Plus on a free account: still lands on the free setup, never a dead end.
+    signout()
+    mock('/__reset', {})
+    p = T.ctx.new_page()
+    p.goto(T.url('signin.html'))
+    p.click('#freeLink'); p.wait_for_selector('#free:not([hidden])')
+    p.click('#freeBack'); p.wait_for_selector('#start:not([hidden])')
+    mock('/__mode', {'free_plan': True})
+    p.click('#go')
+    p.wait_for_selector('#freeWhy:not([hidden])', timeout=15000)
+    assert p.is_visible('#freeGo') and not p.is_visible('#error')
+    mock('/__reset', {})
+    p.close()
+
+
 def main():
     flt = sys.argv[1] if len(sys.argv) > 1 else ''
     procs, servers = start_servers()
     ext = build_test_extension()
     try:
         with sync_playwright() as pw:
+            T.launched = time.time()
             T.ctx, T.sw, T.ext = launch(pw, ext)
-            T.sweval("base => chrome.storage.local.set({dev: {authBase: base, apiBase: base + '/v1'}})", MOCK)
+            T.sweval("base => chrome.storage.local.set({dev: {authBase: base, apiBase: base + '/v1', freeApiBase: base + '/codex'}})", MOCK)
             time.sleep(1.5)
             for fn in TESTS:
                 if flt and flt not in fn.__name__:

@@ -71,6 +71,9 @@ def start_servers():
     httpd = ThreadingHTTPServer(('127.0.0.1', PAGES_PORT), partial(Quiet, directory=FIX))
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     c, k = _cert()
+    # Our website's real welcome page, served as https://chatgptbrowserextension.com/welcome/ (host is mapped here).
+    os.makedirs(os.path.join(FIX, 'welcome'), exist_ok=True)
+    shutil.copy(os.path.join(ROOT, 'site', 'welcome', 'index.html'), os.path.join(FIX, 'welcome', 'index.html'))
     https = ThreadingHTTPServer(('127.0.0.1', HTTPS_PORT), partial(Quiet, directory=FIX))
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.load_cert_chain(c, k)
@@ -95,7 +98,7 @@ def launch(pw, ext_dir, profile=None):
     ctx = pw.chromium.launch_persistent_context(
         profile, headless=False, viewport={'width': 1280, 'height': 900},
         args=[f'--disable-extensions-except={ext_dir}', f'--load-extension={ext_dir}',
-              f'--host-resolver-rules=MAP www.google.com 127.0.0.1:{HTTPS_PORT}', '--ignore-certificate-errors', '--no-first-run'])
+              f'--host-resolver-rules=MAP www.google.com 127.0.0.1:{HTTPS_PORT}, MAP chatgptbrowserextension.com 127.0.0.1:{HTTPS_PORT}', '--ignore-certificate-errors', '--no-first-run'])
     sw = ctx.service_workers[0] if ctx.service_workers else ctx.wait_for_event('serviceworker', timeout=15000)
     ext_id = sw.url.split('/')[2]
     return ctx, sw, ext_id

@@ -36,6 +36,19 @@
   .settings { text-align: center; font-size: 13px; margin: 18px 0 0; }
   #pending { text-align: center; }
   #error { text-align: center; font-size: 14px; margin: 16px 0 0; }
+  .alt { text-align: center; font-size: 13.5px; margin: 14px 0 0; }
+  .linkbtn { background: none; border: 0; padding: 0; color: var(--accent); font: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+  .free-note { background: var(--soft); border-radius: 12px; padding: 12px 14px; font-size: 14px; margin: 0 0 18px; line-height: 1.5; }
+  .steps { list-style: none; padding: 0; margin: 0 0 22px; display: grid; gap: 12px; }
+  .steps li { display: flex; gap: 12px; font-size: 14px; color: var(--muted); line-height: 1.5; }
+  .steps b { display: block; color: var(--ink); font-weight: 600; }
+  .steps .n { flex: none; width: 26px; height: 26px; border-radius: 50%; background: var(--soft); color: var(--ink); display: grid; place-items: center; font-weight: 600; font-size: 13px; }
+  .pick-q { text-align: center; font-weight: 600; font-size: 15px; margin: 0 0 12px; }
+  .pick { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .plan { border: 1.5px solid var(--line); background: var(--bg); border-radius: 14px; padding: 16px 12px; cursor: pointer; font: inherit; color: var(--ink); text-align: center; transition: border-color .15s, box-shadow .15s; }
+  .plan:hover, .plan:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 15%, transparent); outline: none; }
+  .plan b { display: block; font-size: 16px; margin-bottom: 3px; }
+  .plan span { font-size: 13px; color: var(--muted); }
 </style>
 </head>
 <body>
@@ -47,17 +60,31 @@
     <p class="lead" id="lead">ChatGPT in a sidebar on every page. Ask about what you're reading, or have it click, type and fill things in for you.</p>
 
     <section id="start">
-      <button id="go" class="chatgpt-btn">Continue with ChatGPT</button>
-      <p class="need">Works with ChatGPT Plus and Pro</p>
+      <p class="pick-q">Which ChatGPT plan do you have?</p>
+      <div class="pick">
+        <button id="freeLink" class="plan" type="button"><b>Free</b><span>The free ChatGPT plan</span></button>
+        <button id="go" class="plan" type="button"><b>Plus or Pro</b><span>A paid ChatGPT plan</span></button>
+      </div>
+      <p class="need">Not sure? Choose Free. It works with every plan.</p>
       <ul class="points">
         <li><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.5 5.5L20 11l-5.5 2.5L12 19l-2.5-5.5L4 11l5.5-2.5z"/></svg></span>
-          <span><b>Uses your ChatGPT plan</b>No extra subscription. It counts toward your plan's usage, and you can see it and set a limit in ChatGPT under Settings &gt; Usage.</span></li>
+          <span><b>Uses the ChatGPT account you already have</b>No extra subscription and nothing to pay. Free and paid plans both work.</span></li>
         <li><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></span>
-          <span><b>Private</b>Your browser talks to OpenAI directly. We never see your password, questions or conversations.</span></li>
+          <span><b>Private</b>You sign in on OpenAI's own page, and your browser talks to OpenAI directly. We never see your password, questions or conversations.</span></li>
         <li><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z"/><path d="M9 12l2 2 4-4"/></svg></span>
-          <span><b>You stay in control</b>It asks before anything final, like sending or buying. Check usage any time in <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener">ChatGPT settings</a>.</span></li>
+          <span><b>You stay in control</b>It asks before anything final, like sending or buying.</span></li>
       </ul>
-      <p class="fine">ChatGPT opens in a new tab. Sign in and approve <b>ChatGPT Browser Extension</b>, and the tab closes by itself.</p>
+    </section>
+
+    <section id="free" hidden>
+      <p class="free-note" id="freeWhy" hidden><b>Looks like you're on ChatGPT Free.</b> Free accounts connect with a slightly different sign-in. Here's the quick setup.</p>
+      <ol class="steps">
+        <li><span class="n">1</span><span><b>Sign in on OpenAI's page</b>It's labeled "Codex", which is ChatGPT's sign-in for apps. Your password stays with OpenAI.</span></li>
+        <li><span class="n">2</span><span><b>Confirm your phone, if OpenAI asks</b>OpenAI texts a code the first time you connect an app. We never see your number.</span></li>
+        <li><span class="n">3</span><span><b>Start asking</b>The tab closes by itself and the sidebar is ready. It's included with your free plan.</span></li>
+      </ol>
+      <button id="freeGo" class="chatgpt-btn">Continue to OpenAI</button>
+      <p class="alt"><button id="freeBack" class="linkbtn" type="button">Back</button></p>
     </section>
 
     <section id="pending" hidden>
@@ -66,7 +93,7 @@
     </section>
 
     <section id="done" hidden>
-      <p class="who">Connected as <b id="who"></b></p>
+      <p class="who">Connected as <b id="who"></b><span id="whoPlan"></span></p>
       <ul class="tries">
         <li><b>Open the sidebar</b>Click the extension's icon or press <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd> on any page. Pin the icon from Chrome's puzzle-piece menu.</li>
         <li><b>Ask about the page</b>"Summarize this", "what's the catch in these terms?", "compare these two tabs".</li>
@@ -83,7 +110,7 @@
     <p class="error" id="error" hidden></p>
   </div>
 </main>
-<p class="below" id="noPlus">No ChatGPT Plus? <a href="options.html#apikey">Use your own OpenAI API key</a> instead.</p>
+<p class="below" id="noPlus">Have an OpenAI API key? <a href="options.html#apikey">Use your own OpenAI API key</a> instead.</p>
 <script type="module" src="signin.js"></script>
 </body>
 </html>

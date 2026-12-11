@@ -219,6 +219,25 @@ class H(BaseHTTPRequestHandler):
             self.send_header('Content-Type', 'text/html')
             self.end_headers()
             return self.wfile.write(html)
+        if u.path == '/oauth/authorize':
+            # The free-account (Codex) sign-in: fixed client ID, localhost callback, no nonce.
+            self.record({'query': q})
+            if STATE['deny']:
+                loc = f"{q['redirect_uri']}?error=access_denied&state={urllib.parse.quote(q['state'])}"
+            else:
+                code = 'fcode-' + str(len(STATE['codes']) + 1)
+                STATE['codes'][code] = {'client': q['client_id'], 'nonce': None, 'challenge': q.get('code_challenge'), 'scope': q.get('scope'), 'free': True}
+                loc = f"{q['redirect_uri']}?code={code}&scope=openid+profile+email+offline_access&state={urllib.parse.quote(q['state'])}"
+            html = f'<html><body><h1>Mock Codex sign-in</h1><script>setTimeout(()=>location.href={json.dumps(loc)},300)</script></body></html>'.encode()
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/html')
+            self.end_headers()
+            return self.wfile.write(html)
+        if u.path == '/codex/models':
+            self.record({'acct': self.headers.get('chatgpt-account-id', '')})
+            return self.send_json(200, {'models': [{'slug': 'gpt-reserve', 'visibility': 'hide'}, {'slug': 'gpt-6-luna', 'visibility': 'list'},
+                                                   {'slug': 'gpt-5.6-terra', 'visibility': 'hide'}, {'slug': 'gpt-5.6-luna', 'visibility': 'list'},
+                                                   {'slug': 'codex-auto-review', 'visibility': 'hide'}]})
         if u.path == '/v1/models':
             self.record()
             if not self.headers.get('Authorization', '').startswith('Bearer '):
@@ -240,13 +259,16 @@ class H(BaseHTTPRequestHandler):
             return self.send_json(200, {'ok': True})
         if u.path == '/__reset':
             LOG.clear()
-            STATE.update({'mode': 'normal', 'deny': False, 'token_ttl': 3600})
+            STATE.update({'mode': 'normal', 'deny': False, 'token_ttl': 3600, 'free_plan': False})
             return self.send_json(200, {'ok': True})
-        if u.path == '/api/accounts/oauth/token':
+        if u.path in ('/api/accounts/oauth/token', '/oauth/token'):
             f = dict(urllib.parse.parse_qsl(raw))
             self.record({'form': {k: (v if k != 'code_verifier' else '…') for k, v in f.items()}})
             if f.get('grant_type') == 'authorization_code':
                 c = STATE['codes'].pop(f.get('code'), None)
+                # Free accounts get through OpenAI's consent screen, then the plan sign-in refuses the code.
+                if c and not c.get('free') and STATE.get('free_plan'):
+                    return self.send_json(400, {'error': 'invalid_grant'})
                 import hashlib
                 if not c or c['client'] != f.get('client_id'):
                     return self.send_json(400, {'error': 'invalid_grant'})
@@ -256,6 +278,9 @@ class H(BaseHTTPRequestHandler):
                 STATE['refresh'][rt] = c['client']
                 claims = {'iss': BASE, 'aud': c['client'], 'sub': 'user-1', 'email': 'tester@example.com', 'name': 'Test User',
                           'nonce': c['nonce'], 'iat': int(time.time()), 'exp': int(time.time()) + 3600}
+                if c.get('free'):
+                    claims.pop('nonce')
+                    claims['https://api.openai.com/auth'] = {'chatgpt_account_id': 'acct-free-1', 'chatgpt_plan_type': 'free'}
                 return self.send_json(200, {'access_token': 'at-' + str(time.time()), 'refresh_token': rt, 'id_token': jwt(claims),
                                             'expires_in': STATE['token_ttl'], 'scope': c['scope'], 'token_type': 'Bearer'})
             if f.get('grant_type') == 'refresh_token':
@@ -263,9 +288,11 @@ class H(BaseHTTPRequestHandler):
                     return self.send_json(400, {'error': 'invalid_grant'})
                 return self.send_json(200, {'access_token': 'at-refreshed-' + str(time.time()), 'expires_in': 3600, 'token_type': 'Bearer'})
             return self.send_json(400, {'error': 'unsupported_grant_type'})
-        if u.path == '/v1/responses':
+        if u.path in ('/v1/responses', '/codex/responses'):
             body = json.loads(raw or '{}')
-            self.record({'body': body})
+            self.record({'body': body, 'acct': self.headers.get('chatgpt-account-id', ''), 'originator': self.headers.get('originator', '')})
+            if u.path == '/codex/responses' and 'TRIGGER_429' in text_of(body.get('input'))[0]:
+                return self.send_json(429, {'error': {'type': 'usage_limit_reached', 'message': 'The usage limit has been reached', 'plan_type': 'free', 'resets_in_seconds': 5 * 86400}})
             auth = self.headers.get('Authorization', '')
             mode = STATE['mode']
             user, alltext = text_of(body.get('input'))
