@@ -14,6 +14,7 @@ async function load() {
   settings = { contextMenu: true, fontSize: 'm', agentScreenshots: true, ...s.settings };
   if (!settings.prompts) settings.prompts = DEFAULT_PROMPTS.map(p => ({ ...p }));
   $('agentScreenshots').checked = settings.agentScreenshots !== false;
+  $('justDoIt').checked = settings.autonomy === 'jfdi';
   $('statsOptIn').checked = (await chrome.storage.local.get('statsOptIn')).statsOptIn === true;
   $('shareTasks').checked = (await chrome.storage.local.get('shareTasks')).shareTasks === true;
   $('contextMenu').checked = settings.contextMenu;
@@ -35,8 +36,9 @@ async function save(note = 'Saved') {
 }
 
 $('agentScreenshots').onchange = () => { settings.agentScreenshots = $('agentScreenshots').checked; save(); };
+$('justDoIt').onchange = () => { settings.autonomy = $('justDoIt').checked ? 'jfdi' : 'smart'; save(); track('prompt', { which: 'jfdi', choice: $('justDoIt').checked ? 'yes' : 'no' }); };
 $('statsOptIn').onchange = () => setOptIn($('statsOptIn').checked);
-$('shareTasks').onchange = () => chrome.storage.local.set({ shareTasks: $('shareTasks').checked });
+$('shareTasks').onchange = () => { chrome.storage.local.set({ shareTasks: $('shareTasks').checked }); track('prompt', { which: 'settings', choice: $('shareTasks').checked ? 'yes' : 'no' }); };
 $('agentModel').onchange = () => { settings.agentModel = $('agentModel').value; save(); };
 $('contextMenu').onchange = () => { settings.contextMenu = $('contextMenu').checked; save(); };
 $('fontSize').onchange = () => { settings.fontSize = $('fontSize').value; save(); };

@@ -108,6 +108,7 @@ textarea { flex: 1; border: 0; resize: none; outline: none; background: none; co
 .task-steps li.bad { color: #d93025; }
 .approve, .ask { border: 1px solid var(--accent); background: var(--bg); border-radius: 10px; padding: 10px; margin: 8px 0; }
 .approve p { margin: 0 0 4px; }
+.ask .yesno { display: flex; gap: 8px; margin-top: 8px; }
 .ask.answered { border-color: var(--line); opacity: .75; }
 .task .body:not(:empty) { margin-top: 8px; border-top: 1px solid var(--line); padding-top: 8px; }
 .err { color: #d93025; }
@@ -131,3 +132,6 @@ textarea { flex: 1; border: 0; resize: none; outline: none; background: none; co
 .fb-topic { display: grid; gap: 6px; margin: 0 0 10px; font-size: 13.5px; }
 .fb-row { display: flex; justify-content: flex-end; gap: 8px; }
 .plan .fb-link { border: 0; background: none; padding: 0; color: inherit; text-decoration: underline; cursor: pointer; font: inherit; }
+
+.approve .draft { margin: 6px 0; padding: 6px 10px; border-left: 3px solid var(--line); background: var(--bg); white-space: pre-wrap; font-size: .92em; }
+.approve .jfdi { display: flex; align-items: center; gap: 6px; margin: 6px 0; cursor: pointer; }

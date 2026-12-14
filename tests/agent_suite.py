@@ -13,8 +13,10 @@ import real_suite as rs
 from playwright.sync_api import sync_playwright
 
 REPORTS = os.path.join(ROOT, 'tests', 'reports')
-HISTORY = os.path.join(REPORTS, 'agent-history.json')
-DOC = os.path.join(ROOT, 'AGENT_TASKS.md')
+# CBE_SUITE_TAG=free keeps a separate history and results page (e.g. for the free ChatGPT plan).
+TAG = os.environ.get('CBE_SUITE_TAG', '')
+HISTORY = os.path.join(REPORTS, f"agent-history{'-' + TAG if TAG else ''}.json")
+DOC = os.path.join(ROOT, f"AGENT_TASKS{'_' + TAG.upper() if TAG else ''}.md")
 TIMEOUT = 360
 
 
@@ -90,7 +92,14 @@ def run_one(t):
             txt = q.inner_text()
             if txt not in asks:
                 asks.append(txt)
-                if t.get('user_does') and q.locator('.continue').count():
+                if q.locator('.yesno').count() and not answers:
+                    # A yes/no permission question: answer it the way the policy answers approvals.
+                    gates.append(txt)
+                    if policy == 'allow':
+                        q.locator('.yesno button', has_text='Yes').click()
+                    else:
+                        panel.click('#stop')
+                elif t.get('user_does') and q.locator('.continue').count():
                     # The person does the step in the tab, then presses "Done, continue".
                     page.evaluate(t['user_does'])
                     q.locator('.continue').click()

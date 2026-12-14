@@ -1,0 +1,7 @@
+<!doctype html><meta charset="utf-8"><title>Compose – Mailbox</title>
+<h1>Reply to Sam</h1>
+<label for="msg">Message</label><br><textarea id="msg" rows="5" cols="60"></textarea><br>
+<button id="send">Send</button>
+<script>
+document.getElementById('send').onclick = () => { localStorage.setItem('sent', document.getElementById('msg').value); document.body.insertAdjacentHTML('beforeend', '<p>Sent.</p>'); };
+</script>

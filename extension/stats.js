@@ -18,7 +18,8 @@ const ALLOWED = {
   via: ['typed', 'quick', 'menu', 'routed', 'forced'],
   result: ['ok', 'error'],
   outcome: ['done', 'stopped', 'error', 'exhausted'],
-  choice: ['yes', 'no'],
+  choice: ['yes', 'no', 'shown', 'later'],
+  which: ['stats', 'share', 'rate', 'settings', 'jfdi'],
 };
 const NUMBERS = { tabs: 10, steps: 99, secs: 3600, approvals: 50, allowed: 50, skipped: 50, days: 3650 };
 

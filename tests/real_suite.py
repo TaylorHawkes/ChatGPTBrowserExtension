@@ -8,12 +8,18 @@ answer so a human can judge quality, plus automatic pass/fail checks.
 """
 import datetime, json, os, re, sys, time, traceback
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+# Install the extension from the same folder every run, so Chrome replaces the
+# previous copy in the long-lived test profile instead of keeping one per run
+# (an old copy could otherwise answer the tests).
+_prof = os.environ.get('CBE_PROFILE') or ('~/.config/cbe-realtest-profile' if os.environ.get('CBE_CHROMIUM') else '~/.config/cbe-realtest-chrome')
+os.environ.setdefault('CBE_TEST_WORK', os.path.expanduser(_prof.rstrip('/') + '-work'))
+os.makedirs(os.environ['CBE_TEST_WORK'], exist_ok=True)
 from harness import build_test_extension, start_servers, PAGES, ROOT
 from playwright.sync_api import sync_playwright
 
 # Default: the regular Google Chrome. CBE_CHROMIUM=1 uses Playwright's bundled Chromium.
 REAL_CHROME = not os.environ.get('CBE_CHROMIUM')
-PROFILE = os.path.expanduser('~/.config/cbe-realtest-chrome' if REAL_CHROME else '~/.config/cbe-realtest-profile')
+PROFILE = os.path.expanduser(os.environ.get('CBE_PROFILE') or ('~/.config/cbe-realtest-chrome' if REAL_CHROME else '~/.config/cbe-realtest-profile'))
 REPORTS = os.path.join(ROOT, 'tests', 'reports')
 WIKI = 'https://en.wikipedia.org/wiki/'
 
@@ -261,25 +267,33 @@ def start(pw):
     import shutil
     for d in ('Service Worker', 'Code Cache'):
         shutil.rmtree(os.path.join(PROFILE, 'Default', d), ignore_errors=True)
+    want_id = None
     if REAL_CHROME:
         # The regular Google Chrome users have. It no longer accepts
         # --load-extension, so load the unpacked build over DevTools instead.
         R.ctx = pw.chromium.launch_persistent_context(PROFILE, channel='chrome', headless=False, viewport={'width': 1280, 'height': 900},
                                                       args=['--enable-unsafe-extension-debugging', '--no-first-run', '--disable-blink-features=AutomationControlled'],
                                                       ignore_default_args=['--disable-extensions', '--enable-automation'])
-        R.ctx.browser.new_browser_cdp_session().send('Extensions.loadUnpacked', {'path': ext})
+        want_id = R.ctx.browser.new_browser_cdp_session().send('Extensions.loadUnpacked', {'path': ext}).get('id')
     else:
         R.ctx = pw.chromium.launch_persistent_context(PROFILE, headless=False, viewport={'width': 1280, 'height': 900},
                                                       args=[f'--disable-extensions-except={ext}', f'--load-extension={ext}', '--no-first-run', '--disable-blink-features=AutomationControlled']
                                                       + (['--host-resolver-rules=MAP www.google.com 127.0.0.1:8443', '--ignore-certificate-errors'] if os.environ.get('CBE_FAKE_GOOGLE') else []))
     # Chrome may restart the worker right after loading; wait until it answers.
+    # Old copies of the extension in this profile have their own workers: use
+    # only the one just loaded.
+    ours = lambda w: w.url.endswith('/background.js') and (not want_id or w.url.split('/')[2] == want_id)
     for _ in range(10):
-        R.sw = next((w for w in reversed(R.ctx.service_workers) if w.url.endswith('/background.js')), None) or R.ctx.wait_for_event('serviceworker', predicate=lambda w: w.url.endswith('/background.js'), timeout=15000)
+        R.sw = next((w for w in reversed(R.ctx.service_workers) if ours(w)), None) or R.ctx.wait_for_event('serviceworker', predicate=ours, timeout=15000)
         try:
             R.sw.evaluate('() => chrome.runtime.id'); time.sleep(1.5); R.sw.evaluate('() => chrome.runtime.id'); break
         except Exception:
             time.sleep(1)
     R.ext = R.sw.url.split('/')[2]
+    built = json.load(open(os.path.join(ext, 'manifest.json')))['version']
+    running = R.sw.evaluate('() => chrome.runtime.getManifest().version')
+    if running != built:
+        raise RuntimeError(f'the test browser is running extension {running}, not the one just built ({built})')
     R.sw.evaluate("() => chrome.storage.local.remove('dev')")
     # Optional: test with an OpenAI API key instead of the ChatGPT sign-in
     # (the stored sign-in is set aside, not deleted; restored by CBE_STORAGE_FILE later).

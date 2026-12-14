@@ -23,6 +23,13 @@ async function hasApiAccess(ep, cred) {
   return chrome.permissions.contains({ origins: [cred?.free ? 'https://chatgpt.com/*' : 'https://api.openai.com/*'] });
 }
 
+const SESSION = crypto.randomUUID();
+const BUSY_WAIT = [1500, 4000, 8000];
+const pause = (ms, signal) => new Promise((res, rej) => {
+  const t = setTimeout(res, ms);
+  signal?.addEventListener('abort', () => { clearTimeout(t); rej(new DOMException('stopped', 'AbortError')); }, { once: true });
+});
+
 // Where requests go, and the headers they need. Free accounts use ChatGPT's
 // Codex endpoint, which also wants the ChatGPT account ID.
 function route(ep, cred) {
@@ -30,6 +37,9 @@ function route(ep, cred) {
   if (!cred.free) return { base: ep.api, headers };
   if (cred.accountId) headers['chatgpt-account-id'] = cred.accountId;
   headers.originator = 'chatgpt_browser_extension';
+  // The Codex endpoint only reuses its prompt cache for requests in the same
+  // session, which makes repeat steps of a task cheaper and faster.
+  headers.session_id = SESSION;
   return { base: ep.freeApi, headers, free: true };
 }
 
@@ -128,7 +138,7 @@ export async function* streamResponse({ instructions, input, kind = 'smart', web
   if (!(await hasApiAccess(ep, cred))) throw new LlmError('no_permission', 'Allow the extension to reach OpenAI to continue.');
   const model = await pickModel(kind);
   let opts = { webSearch, reasoning: kind === 'fast' || kind === 'agent', cacheKey: true };
-  let retriedAuth = false;
+  let retriedAuth = false, busyTries = 0;
 
   for (let attempt = 0; attempt < 6; attempt++) {
     const body = { model, instructions, input, stream: true, store: false };
@@ -145,6 +155,11 @@ export async function* streamResponse({ instructions, input, kind = 'smart', web
       signal,
     });
     if (!r.ok) {
+      // OpenAI is briefly overloaded or hiccuped: wait a moment and try again
+      // instead of showing the user an error.
+      if ((r.status >= 500 || /overloaded/i.test(await r.clone().text().catch(() => ''))) && busyTries < 3) {
+        await pause(BUSY_WAIT[busyTries++], signal); attempt--; continue;
+      }
       const err = await apiError(r, cred.free);
       // A ChatGPT-plan token that OpenAI has invalidated early comes back as a
       // bare "400 Bad Request" rather than 401. Refresh once and retry.
@@ -160,7 +175,16 @@ export async function* streamResponse({ instructions, input, kind = 'smart', web
       if (err.status === 400 && opts.cacheKey && /prompt_cache_key/i.test(err.raw || '')) { opts.cacheKey = false; continue; }
       throw err;
     }
-    try { yield* readSse(r.body, cred.free); } finally { usage.modelMs += Date.now() - t0; }
+    let sent = false;
+    try {
+      for await (const d of readSse(r.body, cred.free)) { sent = true; yield d; }
+    } catch (e) {
+      // Overloaded before any text arrived: retry quietly.
+      if (!sent && e.code === 'failed' && /overloaded|server_error|try again later|temporarily/i.test(e.message) && busyTries < 3) {
+        await pause(BUSY_WAIT[busyTries++], signal); attempt--; continue;
+      }
+      throw e;
+    } finally { usage.modelMs += Date.now() - t0; }
     return;
   }
   throw new LlmError('failed', 'Something went wrong. Please try again.');

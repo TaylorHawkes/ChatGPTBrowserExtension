@@ -72,6 +72,28 @@ def agent_reply(user, has_image):
     history = user.split('DONE SO FAR:')[1].split('CURRENT PAGE')[0]
     if 'MOCK_BADJSON' in task:
         return 'Sure! I will click things now.' if "wasn't valid JSON" not in history else done(f'recovered (image={has_image})')
+    if 'MOCK_TWOJSON' in task:   # two replies stuck together: use the first
+        return done('first one') + done('second one')
+    m = re.search(r'MOCK_DATE\[(.+?)\]', task)
+    if m:
+        if 'Typed' in history or 'FAILED' in history:
+            return done('Date entered.')
+        return act('Entering the date.', [{'type': 'type', 'id': find('Date'), 'text': m.group(1)}])
+    m = re.search(r'MOCK_CLICK_(\w+)', task)
+    if m:   # click one button once, then finish (codes, so the task text doesn't name the button)
+        label = {'SV': 'Save changes', 'DA': 'Delete account', 'PO': 'Place order'}[m.group(1)]
+        if 'Clicked' in history or 'SKIPPED' in history:
+            return done('Clicked it.')
+        return act('Clicking.', [{'type': 'click', 'id': find(label)}])
+    m = re.search(r'MOCK_SEND\[(.+?)\]', task)
+    if m:   # write a message, then press Send
+        if 'Clicked' in history or 'SKIPPED' in history:
+            return done('Sent.')
+        if 'Typed' in history:
+            return act('Sending.', [{'type': 'click', 'id': find('Send')}])
+        return act('Writing it.', [{'type': 'type', 'id': find('Message'), 'text': m.group(1)}])
+    if 'MOCK_PROSE' in task:
+        return 'Which color would you like, red or blue?' if 'User answered' not in history else done('Got it: ' + re.search(r'User answered: (.*)', history).group(1))
     if 'MOCK_SHOP' in task:
         if 'Added Organic T-shirt' in user:
             return done('Added the Organic T-shirt (Blue, M) to your cart.')
@@ -85,6 +107,8 @@ def agent_reply(user, has_image):
     if 'MOCK_CONFIRMDELETE' in task:
         if 'Delete account' in history or 'SKIPPED' in history:
             return done('Handled the delete button.')
+        if 'User answered: No' in history:
+            return done("Okay, I didn't delete anything.")
         if 'User answered' in history:
             return act('Deleting as you approved.', [{'type': 'click', 'id': find('Delete account')}])
         return act('Need a go-ahead.', [], 'ask', 'Should I delete your account?')
@@ -302,6 +326,14 @@ class H(BaseHTTPRequestHandler):
                 return self.send_json(401, {'error': {'message': 'token expired'}})
             if mode == 'bad_request_token' and 'refreshed' not in auth:
                 return self.send_json(400, {'error': {'message': 'Bad Request', 'type': None, 'code': None, 'param': None}, 'status': 400})
+            if 'TRIGGER_BUSY' in user:
+                STATE['busy'] = STATE.get('busy', 0) + 1
+                if STATE['busy'] % 3 == 1:   # first try: HTTP 503
+                    return self.send_json(503, {'error': {'message': 'Our servers are currently overloaded. Please try again later.'}})
+                if STATE['busy'] % 3 == 2:   # second try: fails inside the stream
+                    self.send_response(200); self.cors(); self.send_header('Content-Type', 'text/event-stream'); self.end_headers()
+                    ev = {'type': 'response.failed', 'response': {'error': {'code': 'server_is_overloaded', 'message': 'Our servers are currently overloaded. Please try again later.'}}}
+                    self.wfile.write(f'event: response.failed\ndata: {json.dumps(ev)}\n\n'.encode()); return
             if 'TRIGGER_429' in user:
                 return self.send_json(429, {'error': {'message': 'rate limited', 'type': 'rate_limit'}})
             if 'TRIGGER_NOT_ELIGIBLE' in user:

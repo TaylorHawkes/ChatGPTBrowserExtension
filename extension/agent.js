@@ -3,6 +3,7 @@
 // Actions that can't be undone wait for the user's approval.
 
 import { observePage, performAction, installDialogStub, describeTarget } from './pagetools.js';
+import { askReason } from './policy.js';
 
 export const MAX_STEPS = 30;
 const RISKY_RE = /\b(buy( now)?|purchase|pay( now)?|place (your |my )?order|complete (order|purchase|booking)|submit|send|post|publish|delete|confirm|unsubscribe|cancel (my |your )?(subscription|order|account|membership|plan|booking)|transfer|book( now)?|reserve|sign up|register|create account|save changes|deactivate|close account)\b/i;
@@ -108,11 +109,26 @@ function buildPrompt(task, history, obs, step) {
   ].join('\n');
 }
 
+// The first complete {...} in the reply (models sometimes send several in a row).
+function firstObject(s) {
+  const a = s.indexOf('{');
+  if (a < 0) return null;
+  let depth = 0, str = false, esc = false;
+  for (let i = a; i < s.length; i++) {
+    const c = s[i];
+    if (str) { if (esc) esc = false; else if (c === '\\') esc = true; else if (c === '"') str = false; continue; }
+    if (c === '"') str = true;
+    else if (c === '{') depth++;
+    else if (c === '}' && --depth === 0) return s.slice(a, i + 1);
+  }
+  return null;
+}
+
 function parseDecision(text) {
   const s = text.replace(/^```(?:json)?/m, '').replace(/```\s*$/m, '');
-  const a = s.indexOf('{'), b = s.lastIndexOf('}');
-  if (a < 0 || b < a) throw new Error('no JSON');
-  const d = JSON.parse(s.slice(a, b + 1));
+  const obj = firstObject(s);
+  if (!obj) throw new Error('no JSON');
+  const d = JSON.parse(obj);
   d.actions = Array.isArray(d.actions) ? d.actions.slice(0, 4) : [];
   d.status = ['continue', 'done', 'ask'].includes(d.status) ? d.status : (d.actions.length ? 'continue' : 'done');
   return d;
@@ -134,19 +150,22 @@ function callModel(text, image, signal) {
   });
 }
 
-async function isRisky(tabId, a) {
-  if (a.risky) return true;
+// Is this an action that can't be undone? Returns { label } (the button's own
+// text, for deciding whether to ask) or null.
+async function riskyTarget(tabId, a, fallback) {
+  const t = a.id != null && (a.type === 'click' || a.type === 'type' || a.type === 'press')
+    ? await inTab(tabId, describeTarget, [a.id]).catch(() => null) : null;
+  const label = (t && t.text) || fallback;
+  if (a.risky) return { label };
+  if (!t) return null;
   if (a.type === 'click' || (a.type === 'type' && a.enter) || a.type === 'press') {
-    if (a.id == null) return false;
-    const t = await inTab(tabId, describeTarget, [a.id]).catch(() => null);
-    if (!t) return false;
     // A real link to another page is just navigation; buttons are judged by their text.
     const plainLink = t.tag === 'a' && t.href && !/^(#|javascript:)/i.test(t.href);
-    if (a.type === 'click' && !plainLink && RISKY_RE.test(t.text)) return true;
+    if (a.type === 'click' && !plainLink && RISKY_RE.test(t.text)) return { label };
     const submits = a.type !== 'click' || t.type === 'submit' || (t.tag === 'button' && t.formMethod && t.type !== 'button');
-    if (submits && t.formMethod === 'post' && !t.formSearch) return true;
+    if (submits && t.formMethod === 'post' && !t.formSearch) return { label };
   }
-  return false;
+  return null;
 }
 
 function describeAction(a, obs) {
@@ -163,16 +182,23 @@ function describeAction(a, obs) {
   }
 }
 
+// "May I submit the order?" style questions: the panel shows Yes / No buttons for these.
+export function isPermissionQuestion(q = '') {
+  return /\?\s*(\(yes\/no\))?\s*$/i.test(q.trim()) && !/^\W*(which|what|where|when|who|how)\b/i.test(q.trim()) && /\b(would you like me to|should i|do you want me to|do you approve|shall i|may i|can i|ok to|okay to|want me to|confirm|go ahead|proceed)\b/i.test(q);
+}
+
 // A yes/no permission question answered with a plain yes.
 function approvesAction(question, answer) {
-  const asked = /\?\s*$/.test((question || '').trim()) && /\b(would you like|should i|do you want|shall i|ok to|okay to|want me to|confirm|go ahead)\b/i.test(question || '');
+  const asked = isPermissionQuestion(question);
   const yes = /^\s*(y|yes|yeah|yea|yep|yup|sure|ok|okay|go ahead|do it|send( it)?|submit( it)?|confirm(ed)?|approved?|please do|sounds good|perfect)\b/i.test(answer || '');
   const but = /\b(no|not|don'?t|wait|stop|but|change|instead|except)\b/i.test(answer || '');
   return asked && yes && !but;
 }
 
 // ui: { thought(text), step(text, ok, note), approve(text) -> 'allow'|'skip'|'stop', ask(text) -> answer|null, done(text), status(text) }
-export async function runAgent({ task, tabId, ui, signal, screenshots = true }) {
+export async function runAgent({ task, tabId, ui, signal, screenshots = true, autonomy = 'smart' }) {
+  let lastTyped = '';   // shown on the approval card before something is sent
+  let userWords = task; // the request plus the user's answers: what counts as "asked for"
   const history = [];
   const doneCount = {};
   let shotUrl = null, shotStep = 0, needLook = false;
@@ -204,11 +230,23 @@ export async function runAgent({ task, tabId, ui, signal, screenshots = true }) 
     let decision;
     try {
       const text = await callModel(buildPrompt(task, history, obs, step) + (screenshots && !image && !obs.error ? '\n(No new screenshot this step: the page is the same one you saw, described above.)' : ''), image, signal);
-      decision = parseDecision(text);
+      try { decision = parseDecision(text); } catch (pe) { pe.text = text; throw pe; }
     } catch (e) {
       if (e.name === 'AbortError' || signal.aborted) return { stopped: true };
       if (e.message === 'no JSON' || e instanceof SyntaxError) {
         if (++parseFailures <= 2) { history.push(`(Your last reply wasn't valid JSON. Reply with one JSON object only.)`); step--; continue; }
+        // Still plain text: treat it as the model talking to the user, never show a parse error.
+        const said = (e.text || '').replace(/```[\s\S]*?```/g, '').trim();
+        // Never show the user raw JSON or code: only plain sentences.
+        if (said && !/[{}\[\]]/.test(said.slice(0, 200))) {
+          const answer = await ui.ask(said);
+          if (answer == null || signal.aborted) return { stopped: true };
+          history.push(`You said: ${said}\nUser answered: ${answer}`);
+          parseFailures = 0;
+          continue;
+        }
+        ui.done("I lost track of this task. Please try again, or tell me the next step.");
+        return { error: true };
       }
       ui.error(e.message || 'Something went wrong.', e.code);
       return { error: true };
@@ -219,6 +257,7 @@ export async function runAgent({ task, tabId, ui, signal, screenshots = true }) 
       const answer = await ui.ask(decision.message || 'How should I continue?');
       if (answer == null || signal.aborted) return { stopped: true };
       history.push(`You asked: ${decision.message}\nUser answered: ${answer}`);
+      userWords += '\n' + answer;
       if (approvesAction(decision.message, answer)) approvedUntil = step + 2;
       continue;
     }
@@ -227,14 +266,18 @@ export async function runAgent({ task, tabId, ui, signal, screenshots = true }) 
     for (const a of decision.actions) {
       if (signal.aborted) return { stopped: true };
       const label = describeAction(a, obs);
-      if (await isRisky(tabId, a)) {
+      const risky = await riskyTarget(tabId, a, obs?.elements?.find(e => String(e.id) === String(a.id))?.label || label);
+      // Re-read the mode: the user may have ticked "Just do it" on an earlier card.
+      const mode = risky && (await chrome.storage.sync.get('settings')).settings?.autonomy === 'jfdi' ? 'jfdi' : autonomy;
+      const reason = risky && askReason({ task: userWords, label: risky.label, action: a, mode });
+      if (reason) {
         // The user already said yes to this in the chat ("Send it?" → "yes"):
         // that counts as approval for the next final action, once.
         if (step <= approvedUntil) {
           approvedUntil = 0;
           ui.step(`Approved in chat: ${label}`, true);
         } else {
-        const choice = await ui.approve(label);
+        const choice = await ui.approve(label, { reason, draft: reason === 'send' ? lastTyped : '' });
         if (choice === 'stop' || signal.aborted) { ui.done('Stopped. Nothing else was done.'); return { stopped: true }; }
         if (choice === 'skip') { history.push(`${history.length + 1}. SKIPPED by the user: ${label}. Don't try it again; continue another way or finish.`); ui.step(`Skipped: ${label}`, false); continue; }
         }
@@ -260,6 +303,7 @@ export async function runAgent({ task, tabId, ui, signal, screenshots = true }) 
         result = { ok: false, error: (e.message || String(e)).replace(/^Error: /, '') };
       }
       if (!result) result = { ok: false, error: 'no result from the page' };
+      if (result.ok && a.type === 'type' && String(a.text || '').length > 15) lastTyped = String(a.text);
       let after = before;
       if (result.ok && NAV_ACTIONS.has(a.type)) after = await settle(tabId, before).catch(() => before);
       const changed = after && after !== before;
@@ -279,6 +323,7 @@ export async function runAgent({ task, tabId, ui, signal, screenshots = true }) 
       const answer = await ui.ask(decision.message || 'How should I continue?');
       if (answer == null || signal.aborted) return { stopped: true };
       history.push(`You asked: ${decision.message}\nUser answered: ${answer}`);
+      userWords += '\n' + answer;
       if (approvesAction(decision.message, answer)) approvedUntil = step + 2;
     }
   }

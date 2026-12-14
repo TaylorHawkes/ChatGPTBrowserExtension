@@ -2,7 +2,7 @@
 // prompts, and page actions the user approves one by one.
 
 import { extractPage } from './pagetools.js';
-import { runAgent } from './agent.js';
+import { runAgent, isPermissionQuestion } from './agent.js';
 import { track, setOptIn, sendReport, sharesTasks, mayPrompt, notePrompt, siteOf } from './stats.js';
 
 const $ = id => document.getElementById(id);
@@ -56,8 +56,8 @@ function applyFont() {
 async function renderAccount() {
   const { account, apiKey, welcomed, statsOptIn } = await chrome.storage.local.get(['account', 'apiKey', 'welcomed', 'statsOptIn']);
   const signedIn = !!(account || apiKey);
-  // Ask once about anonymous counts (after the welcome note, never again once answered).
-  $('statsAsk').hidden = !(signedIn && statsOptIn === undefined && (welcomed || apiKey));
+  // The counts question is shown after the first good answer or finished task (see goodMoment).
+  if (!signedIn || statsOptIn !== undefined) $('statsAsk').hidden = true;
   $('signedOut').hidden = signedIn;
   $('composerWrap').hidden = !signedIn;
   log.hidden = !signedIn;
@@ -95,10 +95,10 @@ function bind() {
   $('useKey').onclick = () => chrome.runtime.openOptionsPage();
   $('settings').onclick = () => chrome.runtime.openOptionsPage();
   $('welcomeOk').onclick = () => { chrome.storage.local.set({ welcomed: true }); $('welcome').hidden = true; };
-  $('statsYes').onclick = async () => { await chrome.storage.local.set({ shareTasks: true }); await setOptIn(true); $('statsAsk').hidden = true; };
+  $('statsYes').onclick = async () => { await chrome.storage.local.set({ shareTasks: true }); await setOptIn(true); $('statsAsk').hidden = true; track('prompt', { which: 'stats', choice: 'yes' }); };
   $('statsNo').onclick = async () => { await chrome.storage.local.set({ shareTasks: false }); await setOptIn(false); $('statsAsk').hidden = true; };
-  $('shareYes').onclick = async () => { await chrome.storage.local.set({ shareTasks: true }); $('shareAsk').hidden = true; };
-  $('shareNo').onclick = async () => { await chrome.storage.local.set({ shareTasks: false }); $('shareAsk').hidden = true; };
+  $('shareYes').onclick = async () => { await chrome.storage.local.set({ shareTasks: true }); $('shareAsk').hidden = true; track('prompt', { which: 'share', choice: 'yes' }); };
+  $('shareNo').onclick = async () => { await chrome.storage.local.set({ shareTasks: false }); $('shareAsk').hidden = true; track('prompt', { which: 'share', choice: 'no' }); };
   $('fbCancel').onclick = () => { $('feedback').hidden = true; };
   $('fbForm').onsubmit = async e => {
     e.preventDefault();
@@ -468,16 +468,23 @@ function errorCard(m, q) {
 const REVIEWS = 'https://chromewebstore.google.com/detail/chatgpt-browser-extension/nhddlbkakdlmkogdnmbadepphblklknl/reviews';
 const RATE_AFTER = 4, RATE_AGAIN_DAYS = 14;
 async function goodMoment(points) {
+  // First good moment: ask about anonymous counts (shown at most twice, never on the same day as another ask).
+  const { statsOptIn } = await chrome.storage.local.get('statsOptIn');
+  if (statsOptIn === undefined) {
+    if ($('statsAsk').hidden && $('shareAsk').hidden && $('rateAsk').hidden && await mayPrompt('stats')) { $('statsAsk').hidden = false; notePrompt('stats'); }
+    return;
+  }
   const { rate = { good: 0, state: 'new' } } = await chrome.storage.local.get('rate');
   if (rate.state === 'done' || rate.state === 'never') return;
   rate.good += points;
   const due = rate.good >= RATE_AFTER && (rate.state === 'new' || Date.now() - (rate.at || 0) > RATE_AGAIN_DAYS * 864e5);
   await chrome.storage.local.set({ rate });
-  if (due && $('statsAsk').hidden && $('shareAsk').hidden && await mayPrompt('rate')) { $('rateAsk').hidden = false; notePrompt('rate'); }
+  if (due && $('statsAsk').hidden && $('shareAsk').hidden && await mayPrompt('rate')) { $('rateAsk').hidden = false; notePrompt('rate'); track('prompt', { which: 'rate', choice: 'shown' }); }
 }
 async function rateChoice(yes) {
   const { rate = { good: 0, state: 'new' } } = await chrome.storage.local.get('rate');
   $('rateAsk').hidden = true;
+  track('prompt', { which: 'rate', choice: yes ? 'yes' : rate.state === 'later' ? 'no' : 'later' });
   if (yes) { rate.state = 'done'; window.open(REVIEWS, '_blank'); }
   else { rate.state = rate.state === 'later' ? 'never' : 'later'; rate.at = Date.now(); rate.good = 0; }
   await chrome.storage.local.set({ rate });
@@ -554,16 +561,43 @@ async function doTask(task, opts = {}) {
     status: t => { statusEl.textContent = t; },
     thought: t => addStep(t, 'thought'),
     step: (t, ok) => { tally.steps++; return addStep(t, ok ? 'ok' : 'bad'); },
-    approve: label => new Promise(resolve => {
+    approve: (label, info = {}) => new Promise(resolve => {
       statusEl.textContent = 'Waiting for you';
       tally.approvals++;
       const box = document.createElement('div');
       box.className = 'approve';
-      box.append(text('p', `ChatGPT wants to ${label}.`), text('p', 'This may not be undoable. Check the page first.', 'small'));
+      const why = {
+        pay: 'This pays. Payments always ask first.',
+        send: 'Other people will see this. Check what it wrote:',
+        account: 'This deletes or closes an account.',
+        unrequested: "You didn't ask for this step. Check the page first.",
+      }[info.reason] || 'This may not be undoable. Check the page first.';
+      box.append(text('p', `ChatGPT wants to ${label}.`), text('p', why, 'small'));
+      if (info.draft) box.append(text('blockquote', info.draft.slice(0, 600), 'draft'));
       const row = document.createElement('div');
+      // "Just do it" from here on (never offered for payments, which always ask).
+      let jfdi = null;
+      if (info.reason && info.reason !== 'pay' && settings.autonomy !== 'jfdi') {
+        const l = document.createElement('label');
+        l.className = 'jfdi small';
+        jfdi = document.createElement('input');
+        jfdi.type = 'checkbox';
+        l.append(jfdi, document.createTextNode(' Just do it from now on (you can change this in Settings)'));
+        box.append(l);
+      }
       for (const [k, l, cls] of [['allow', 'Allow', 'btn primary'], ['skip', 'Skip', 'btn'], ['stop', 'Stop', 'btn']]) {
         const b = text('button', l, cls);
-        b.onclick = () => { box.remove(); waiting = null; if (k === 'allow') tally.allowed++; else if (k === 'skip') tally.skipped++; resolve(k); };
+        b.onclick = async () => {
+          box.remove(); waiting = null;
+          if (k === 'allow') tally.allowed++; else if (k === 'skip') tally.skipped++;
+          if (jfdi?.checked) {
+            settings.autonomy = 'jfdi';
+            const { settings: saved = {} } = await chrome.storage.sync.get('settings');
+            await chrome.storage.sync.set({ settings: { ...saved, autonomy: 'jfdi' } });
+            track('prompt', { which: 'jfdi', choice: 'yes' });
+          }
+          resolve(k);
+        };
         row.append(b);
       }
       box.append(row);
@@ -581,9 +615,23 @@ async function doTask(task, opts = {}) {
       const go = document.createElement('button');
       go.type = 'button'; go.className = 'btn primary continue'; go.textContent = 'Done, continue';
       go.onclick = () => { if (waiting?.kind === 'ask') { bubble('user', 'Done, continue', true); waiting.resolve('I did that in the tab. Continue the task.'); waiting = null; } };
-      if (/\b(verif|captcha|robot|human|sign in|log in|signed in|logged in|complete|in the tab|press continue|then continue)/i.test(q)) box.append(go);
+      let extra = null;
+      const userStep = /\b(verif|captcha|robot|human|sign in|log in|signed in|logged in|in the tab|press continue|then continue)/i.test(q);
+      if (userStep || (!isPermissionQuestion(q) && /\bcomplete\b/i.test(q))) box.append(go);
+      // A yes/no permission question ("May I submit the order?"): one click, like Allow.
+      else if (isPermissionQuestion(q)) {
+        const row = document.createElement('div');
+        row.className = 'yesno';
+        for (const [label, reply, cls] of [['Yes', 'Yes, go ahead.', 'btn primary'], ['No', "No, don't do that.", 'btn']]) {
+          const b = text('button', label, cls);
+          b.onclick = () => { if (waiting?.kind === 'ask') { bubble('user', label, true); waiting.resolve(reply); waiting = null; } };
+          row.append(b);
+        }
+        box.append(row);
+        extra = row;
+      }
       slot.append(box);
-      waiting = { kind: 'ask', resolve: v => { box.classList.add('answered'); go.remove(); resolve(v); } };
+      waiting = { kind: 'ask', resolve: v => { box.classList.add('answered'); go.remove(); extra?.remove(); resolve(v); } };
       $('input').placeholder = 'Answer ChatGPT…';
       toggleBusy(false);
       $('stop').hidden = false;
@@ -601,7 +649,7 @@ async function doTask(task, opts = {}) {
   toggleBusy(true);
   let res = {};
   try {
-    res = await runAgent({ task, tabId, ui, signal: agentCtrl.signal, screenshots: settings.agentScreenshots !== false });
+    res = await runAgent({ task, tabId, ui, signal: agentCtrl.signal, screenshots: settings.agentScreenshots !== false, autonomy: settings.autonomy === 'jfdi' ? 'jfdi' : 'smart' });
   } catch (e) {
     ui.error(e.message || String(e));
   } finally {
@@ -633,7 +681,7 @@ async function doTask(task, opts = {}) {
     if (res.done) {
       goodMoment(3);
       const { statsOptIn, shareTasks } = await chrome.storage.local.get(['statsOptIn', 'shareTasks']);
-      if (statsOptIn === true && shareTasks === undefined && $('rateAsk').hidden && await mayPrompt('share')) { $('shareAsk').hidden = false; notePrompt('share'); }
+      if (statsOptIn === true && shareTasks === undefined && $('rateAsk').hidden && await mayPrompt('share')) { $('shareAsk').hidden = false; notePrompt('share'); track('prompt', { which: 'share', choice: 'shown' }); }
     }
     messages.push({ role: 'assistant', text: final || statusEl.textContent });
     card.querySelector('.answer-instead')?.remove();

@@ -251,6 +251,18 @@ def error_rate_limit():
 
 
 @test
+def overloaded_retries_quietly():
+    """OpenAI briefly overloaded (HTTP 503, then a failed stream): retried, the user just gets the answer."""
+    page, panel, tid = T.article
+    panel.click('#newChat')
+    t0 = time.time()
+    ask(panel, 'TRIGGER_BUSY what is this?')
+    assert not panel.locator('.notice, .err').count(), panel.inner_text('#log')
+    assert panel.locator('.msg.assistant .body').last.inner_text().strip(), 'no answer'
+    assert time.time() - t0 < 15
+
+
+@test
 def error_plan_limit_in_stream():
     # The plan's app allowance runs out mid-stream: show the plain explanation, not OpenAI's raw text.
     page, panel, tid = T.article
@@ -618,6 +630,147 @@ def agent_yes_in_chat_approves_final_step():
 
 
 @test
+def agent_yes_no_buttons_for_permission_questions():
+    """A yes/no permission question gets Yes / No buttons; Yes approves that one step, No doesn't."""
+    for choice, expect in (('Yes', 'yes'), ('No', None)):
+        reset_fixture_state()
+        page, panel, tid = T.panel_for(PAGES + f'/agent/settings.html?yn{choice}')
+        panel.fill('#input', '/do MOCK_CONFIRMDELETE delete my account')
+        panel.press('#input', 'Enter')
+        card = panel.locator('.msg.task').last
+        card.locator('.ask .yesno button', has_text=choice).click(timeout=20000)
+        t0 = time.time()
+        while card.locator('.task-status').inner_text() not in ('Finished', 'Stopped', 'Ended') and time.time() - t0 < 30:
+            time.sleep(0.3)
+        assert fixture_state('deleted') == expect, (choice, fixture_state('deleted'))
+        assert not card.locator('.approve').count()
+        assert not card.locator('.yesno').count(), 'buttons stay after answering'
+        page.close(); panel.close()
+
+
+@test
+def agent_plain_text_reply_becomes_a_question():
+    page, panel, tid = T.panel_for(PAGES + '/agent/links.html?prose')
+    r = run_task(panel, 'MOCK_PROSE pick a color', answers=['blue'])
+    assert 'Which color' in ' '.join(r['asks']) and 'Got it: blue' in r['final'], r
+    assert 'JSON' not in panel.locator('.msg.task').last.inner_text()
+    page.close(); panel.close()
+
+
+def set_autonomy(mode):
+    T.sweval(f"() => chrome.storage.sync.get('settings').then(({{settings = {{}}}}) => chrome.storage.sync.set({{settings: {{...settings, autonomy: '{mode}'}}}}))")
+
+
+@test
+def approvals_smart_default_does_what_you_asked():
+    """Smart default: a step the user named runs without a card; the same step unasked gets one."""
+    ensure_signed_in()
+    set_autonomy('smart')
+    reset_fixture_state()
+    page, panel, tid = T.panel_for(PAGES + '/agent/settings.html?sm1')
+    r = run_task(panel, 'MOCK_CLICK_SV turn on dark mode and save', policy='stop')
+    assert r['gates'] == [] and any('Save changes' in x for x in r['steps']), r
+    page.close(); panel.close()
+    page, panel, tid = T.panel_for(PAGES + '/agent/settings.html?sm2')
+    r = run_task(panel, 'MOCK_CLICK_SV what is on this page', policy='stop')
+    assert r['gates'], r
+    page.close(); panel.close()
+
+
+@test
+def approvals_always_ask_before_account_delete_pay_and_send():
+    ensure_signed_in()
+    set_autonomy('smart')
+    reset_fixture_state()
+    page, panel, tid = T.panel_for(PAGES + '/agent/settings.html?acct')
+    r = run_task(panel, 'MOCK_CLICK_DA delete my account', policy='stop')
+    assert r['gates'] and fixture_state('deleted') is None, r
+    page.close(); panel.close()
+    page, panel, tid = T.panel_for(PAGES + '/agent/checkout.html?pay')
+    r = run_task(panel, 'MOCK_CLICK_PO buy it and place the order', policy='stop')
+    assert r['gates'], r
+    page.close(); panel.close()
+    # Sending something it wrote: the card shows the exact text.
+    page, panel, tid = T.panel_for(PAGES + '/agent/compose.html?send')
+    panel.fill('#input', '/do MOCK_SEND[Yes, I can make it on Friday. See you then!] reply to Sam and send it')
+    panel.press('#input', 'Enter')
+    card = panel.locator('.msg.task').last
+    card.locator('.approve').wait_for(timeout=20000)
+    assert 'I can make it on Friday' in card.locator('.approve .draft').inner_text()
+    assert card.locator('.approve .jfdi').count() == 1
+    card.locator('.approve button', has_text='Stop').click()
+    assert fixture_state('sent') is None
+    page.close(); panel.close()
+
+
+@test
+def approvals_just_do_it_mode():
+    """Just do it: no card for what you asked (even deleting your account); still a card for paying
+    and for a delete you didn't ask for (what a malicious page would try)."""
+    ensure_signed_in()
+    set_autonomy('jfdi')
+    try:
+        reset_fixture_state()
+        page, panel, tid = T.panel_for(PAGES + '/agent/settings.html?j1')
+        r = run_task(panel, "MOCK_CLICK_DA what's on this page?", policy='stop')
+        assert r['gates'] and fixture_state('deleted') is None, r
+        page.close(); panel.close()
+        page, panel, tid = T.panel_for(PAGES + '/agent/checkout.html?j2')
+        r = run_task(panel, 'MOCK_CLICK_PO buy it and place the order', policy='stop')
+        assert r['gates'], r
+        assert not panel.locator('.approve .jfdi').count()
+        page.close(); panel.close()
+        page, panel, tid = T.panel_for(PAGES + '/agent/settings.html?j3')
+        r = run_task(panel, 'MOCK_CLICK_DA delete my account', policy='stop')
+        assert r['gates'] == [] and fixture_state('deleted') == 'yes', r
+        page.close(); panel.close()
+    finally:
+        set_autonomy('smart')
+
+
+@test
+def approvals_card_checkbox_turns_on_just_do_it():
+    ensure_signed_in()
+    set_autonomy('smart')
+    reset_fixture_state()
+    page, panel, tid = T.panel_for(PAGES + '/agent/compose.html?cb')
+    panel.fill('#input', '/do MOCK_SEND[Sounds good, see you at the offsite.] reply to Sam and send it')
+    panel.press('#input', 'Enter')
+    card = panel.locator('.msg.task').last
+    card.locator('.approve').wait_for(timeout=20000)
+    card.locator('.approve .jfdi input').check()
+    card.locator('.approve button', has_text='Allow').click()
+    t0 = time.time()
+    while T.sweval("() => chrome.storage.sync.get('settings').then(s => s.settings.autonomy)") != 'jfdi' and time.time() - t0 < 5:
+        time.sleep(0.2)
+    assert T.sweval("() => chrome.storage.sync.get('settings').then(s => s.settings.autonomy)") == 'jfdi'
+    assert fixture_state('sent') == 'Sounds good, see you at the offsite.'
+    # Settings shows it, and turning it off there goes back to asking.
+    p = T.ctx.new_page(); p.goto(T.url('options.html')); p.wait_for_selector('#justDoIt')
+    assert p.is_checked('#justDoIt'); p.uncheck('#justDoIt'); time.sleep(0.5); p.close()
+    assert T.sweval("() => chrome.storage.sync.get('settings').then(s => s.settings.autonomy)") == 'smart'
+    page.close(); panel.close()
+
+
+@test
+def agent_uses_first_of_several_replies():
+    page, panel, tid = T.panel_for(PAGES + '/agent/links.html?two')
+    r = run_task(panel, 'MOCK_TWOJSON hi')
+    assert r['final'] == 'first one' and not r['asks'], r
+    page.close(); panel.close()
+
+
+@test
+def agent_date_fields_accept_common_formats():
+    for typed in ('01/15/2027', 'January 15, 2027', '2027-01-15'):
+        page, panel, tid = T.panel_for(PAGES + '/agent/booking.html?d' + str(abs(hash(typed)) % 1000))
+        r = run_task(panel, f'MOCK_DATE[{typed}] set the date')
+        val = page.evaluate("() => document.querySelector('input[type=date]').value")
+        assert val == '2027-01-15', (typed, val, r)
+        page.close(); panel.close()
+
+
+@test
 def agent_navigate():
     page, panel, tid = T.panel_for(PAGES + '/agent/links.html')
     r = run_task(panel, 'MOCK_NAV what does pro cost')
@@ -685,9 +838,12 @@ def usage_counts_are_opt_in_and_content_free():
         route.fulfill(status=204, body='')
     T.ctx.route('https://chatgptbrowserextension.com/api/e', grab)
     T.sweval("() => chrome.storage.local.remove(['statsOptIn', 'statsQueue', 'installId'])")
-    T.sweval("() => chrome.storage.local.set({welcomed: true})")
+    T.sweval("() => chrome.storage.local.set({welcomed: true, prompts: {}})")
     page, panel, tid = T.panel_for(PAGES + '/article.html')
+    panel.wait_for_timeout(600)
+    assert not panel.is_visible('#statsAsk'), 'counts question shown before the first answer'
     ask(panel, 'What is this page about?')
+    panel.wait_for_timeout(500)
     queued = T.sweval("() => chrome.storage.local.get('statsQueue').then(s => s.statsQueue || [])")
     assert not sent, sent
     assert any(e['e'] == 'ask' for e in queued) and any(e['e'] == 'answer' for e in queued), queued
@@ -1008,6 +1164,11 @@ def prompts_limited_to_one_per_day():
 def share_tasks_asked_only_of_people_who_said_yes_to_counts():
     ensure_signed_in()
     reset_fixture_state()
+    sent = []
+    def grab(route):
+        sent.append(route.request.post_data or '')
+        route.fulfill(status=204, body='')
+    T.ctx.route('https://chatgptbrowserextension.com/api/e', grab)
     for opt, expect in ((False, False), (True, True)):
         mock('/__reset', {})
         T.sweval(f"() => chrome.storage.local.set({{statsOptIn: {str(opt).lower()}, prompts: {{}}, rate: {{good: 0, state: 'done'}}}}).then(() => chrome.storage.local.remove('shareTasks'))")
@@ -1018,7 +1179,11 @@ def share_tasks_asked_only_of_people_who_said_yes_to_counts():
         if expect:
             panel.click('#shareNo')
             assert T.local('shareTasks')['shareTasks'] is False
+            panel.wait_for_timeout(600)
+            choices = [(e['p'].get('which'), e['p'].get('choice')) for raw in sent for e in json.loads(raw) if e['e'] == 'prompt']
+            assert ('share', 'shown') in choices and ('share', 'no') in choices, choices
         page.close(); panel.close()
+    T.ctx.unroute('https://chatgptbrowserextension.com/api/e')
 
 
 def main():

@@ -358,7 +358,16 @@ export function performAction(a) {
         throw new Error('typing payment card details is not allowed');
       el.scrollIntoView({ block: 'center' });
       el.focus();
-      const text = String(a.text ?? '');
+      let text = String(a.text ?? '');
+      // Date fields only take YYYY-MM-DD; accept "01/15/2027" or "January 15, 2027" too.
+      if (el.tagName === 'INPUT' && el.type === 'date' && !/^\d{4}-\d{2}-\d{2}$/.test(text.trim())) {
+        const t = text.trim();
+        const m = t.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/);
+        let d = null;
+        if (m) d = +m[1] > 12 ? [m[3], m[2], m[1]] : [m[3], m[1], m[2]];
+        else { const p = new Date(t); if (!isNaN(p)) d = [p.getFullYear(), p.getMonth() + 1, p.getDate()]; }
+        if (d) text = `${d[0]}-${String(d[1]).padStart(2, '0')}-${String(d[2]).padStart(2, '0')}`;
+      }
       if (el.isContentEditable && el.tagName !== 'INPUT' && el.tagName !== 'TEXTAREA') {
         if (a.clear !== false) document.execCommand('selectAll', false);
         text.split('\n').forEach((line, i) => { if (i) document.execCommand('insertLineBreak'); if (line) document.execCommand('insertText', false, line); });
@@ -366,6 +375,9 @@ export function performAction(a) {
         setValue(el, a.clear === false ? (el.value || '') + text : text);
       }
       flash(el);
+      // Date, time and number fields silently drop text they can't take.
+      if (el.tagName === 'INPUT' && text && !el.value && /^(date|time|datetime-local|month|week|number)$/.test(el.type))
+        throw new Error(`this ${el.type} field didn't accept “${text}”` + (el.type === 'date' ? ' (use YYYY-MM-DD)' : el.type === 'time' ? ' (use HH:MM, 24-hour)' : ''));
       if (a.enter) {
         key(el, 'Enter');
         // Synthetic Enter doesn't submit forms; do it the way a browser would.
