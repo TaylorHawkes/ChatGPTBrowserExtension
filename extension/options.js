@@ -15,6 +15,7 @@ async function load() {
   if (!settings.prompts) settings.prompts = DEFAULT_PROMPTS.map(p => ({ ...p }));
   $('agentScreenshots').checked = settings.agentScreenshots !== false;
   $('statsOptIn').checked = (await chrome.storage.local.get('statsOptIn')).statsOptIn === true;
+  $('shareTasks').checked = (await chrome.storage.local.get('shareTasks')).shareTasks === true;
   $('contextMenu').checked = settings.contextMenu;
   $('fontSize').value = settings.fontSize;
   renderPrompts();
@@ -35,6 +36,7 @@ async function save(note = 'Saved') {
 
 $('agentScreenshots').onchange = () => { settings.agentScreenshots = $('agentScreenshots').checked; save(); };
 $('statsOptIn').onchange = () => setOptIn($('statsOptIn').checked);
+$('shareTasks').onchange = () => chrome.storage.local.set({ shareTasks: $('shareTasks').checked });
 $('agentModel').onchange = () => { settings.agentModel = $('agentModel').value; save(); };
 $('contextMenu').onchange = () => { settings.contextMenu = $('contextMenu').checked; save(); };
 $('fontSize').onchange = () => { settings.fontSize = $('fontSize').value; save(); };

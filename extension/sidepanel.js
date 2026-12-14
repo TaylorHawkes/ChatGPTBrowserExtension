@@ -3,7 +3,7 @@
 
 import { extractPage } from './pagetools.js';
 import { runAgent } from './agent.js';
-import { track, setOptIn } from './stats.js';
+import { track, setOptIn, sendReport, sharesTasks, mayPrompt, notePrompt, siteOf } from './stats.js';
 
 const $ = id => document.getElementById(id);
 const log = $('log'), input = $('input'), contextEl = $('context'), quick = $('quick');
@@ -72,6 +72,11 @@ async function renderAccount() {
       a.target = '_blank';
       plan.append(a);
     }
+    plan.append(' · ');
+    const fb = text('button', 'Feedback', 'fb-link');
+    fb.type = 'button';
+    fb.onclick = () => { $('feedback').hidden = false; $('fbText').focus(); };
+    plan.append(fb);
     if (!welcomed) {
       if (free) {
         $('welcome').querySelector('h2').textContent = "You're all set with ChatGPT Free";
@@ -90,8 +95,18 @@ function bind() {
   $('useKey').onclick = () => chrome.runtime.openOptionsPage();
   $('settings').onclick = () => chrome.runtime.openOptionsPage();
   $('welcomeOk').onclick = () => { chrome.storage.local.set({ welcomed: true }); $('welcome').hidden = true; };
-  $('statsYes').onclick = async () => { await setOptIn(true); $('statsAsk').hidden = true; };
-  $('statsNo').onclick = async () => { await setOptIn(false); $('statsAsk').hidden = true; };
+  $('statsYes').onclick = async () => { await chrome.storage.local.set({ shareTasks: true }); await setOptIn(true); $('statsAsk').hidden = true; };
+  $('statsNo').onclick = async () => { await chrome.storage.local.set({ shareTasks: false }); await setOptIn(false); $('statsAsk').hidden = true; };
+  $('shareYes').onclick = async () => { await chrome.storage.local.set({ shareTasks: true }); $('shareAsk').hidden = true; };
+  $('shareNo').onclick = async () => { await chrome.storage.local.set({ shareTasks: false }); $('shareAsk').hidden = true; };
+  $('fbCancel').onclick = () => { $('feedback').hidden = true; };
+  $('fbForm').onsubmit = async e => {
+    e.preventDefault();
+    const topic = $('fbForm').querySelector('input[name=topic]:checked')?.value || 'other';
+    await sendReport({ kind: 'feedback', topic, comment: $('fbText').value, email: $('fbEmail').value.trim() });
+    $('fbText').value = ''; $('fbEmail').value = ''; $('feedback').hidden = true;
+    notice('Thanks, your feedback was sent to the developer.', 'OK').querySelector('button').onclick = e2 => e2.target.closest('.notice').remove();
+  };
   $('newChat').onclick = () => { stop(); messages = []; log.replaceChildren(); save(); input.focus(); };
   $('stop').onclick = stop;
   $('composer').onsubmit = e => { e.preventDefault(); send(input.value); };
@@ -291,6 +306,7 @@ async function send(raw) {
     } else if (m.type === 'done') {
       cancelAnimationFrame(frame);
       track('answer', { result: 'ok' });
+      goodMoment(1);
       finishAnswer(out, answer, pages);
     } else if (m.type === 'error') {
       cancelAnimationFrame(frame);
@@ -358,7 +374,60 @@ function answerTools(answer) {
   const copy = text('button', 'Copy');
   copy.onclick = () => navigator.clipboard.writeText(answer).then(() => { copy.textContent = 'Copied'; setTimeout(() => (copy.textContent = 'Copy'), 1200); });
   bar.append(copy);
+  const question = [...messages].reverse().find(m => m.role === 'user')?.text || '';
+  thumbs(bar, () => ({ kind: 'answer', task: question.replace(/^\/ask\s+/, '') }));
   return bar;
+}
+
+// ---- Feedback on answers and tasks ----
+async function currentSite() {
+  try { return siteOf((await chrome.tabs.get(tabId)).url); } catch { return ''; }
+}
+
+// 👍 sends just the rating (plus the request if the user shares tasks); 👎 opens the report box.
+function thumbs(bar, info) {
+  const up = text('button', '👍', 'thumb'), down = text('button', '👎', 'thumb');
+  up.title = 'Good'; down.title = 'Not good';
+  up.setAttribute('aria-label', 'Good'); down.setAttribute('aria-label', 'Not good');
+  up.onclick = async () => {
+    up.classList.add('on'); down.disabled = up.disabled = true;
+    const base = info(), share = await sharesTasks();
+    sendReport({ kind: base.kind, rating: 'up', outcome: base.outcome || '', ...(share ? { task: base.task, site: await currentSite() } : {}) });
+    bar.append(text('span', 'Thanks!', 'thanks'));
+  };
+  down.onclick = () => {
+    down.classList.add('on'); down.disabled = up.disabled = true;
+    reportBox(bar.parentElement, { ...info(), rating: 'down' });
+  };
+  bar.append(up, down);
+}
+
+// Shows exactly what would be sent, with an optional comment. Nothing goes out unless they press Send.
+async function reportBox(container, info) {
+  if (container.querySelector('.report')) return;
+  const site = info.site ?? await currentSite();
+  const box = document.createElement('div');
+  box.className = 'report';
+  box.append(text('p', 'Send this to the developer so it can be fixed:'));
+  const ul = document.createElement('ul');
+  if (info.task) ul.append(text('li', `What you asked: “${info.task.slice(0, 300)}”`));
+  if (site) ul.append(text('li', `The site: ${site}`));
+  if (info.steps?.length) ul.append(text('li', `What it did: ${info.steps.length} steps (button and field names; anything typed is left out)`));
+  box.append(ul);
+  const ta = document.createElement('textarea');
+  ta.rows = 2; ta.maxLength = 2000; ta.placeholder = 'What went wrong? (optional)';
+  box.append(ta);
+  const row = document.createElement('div');
+  const send = text('button', 'Send', 'btn primary'), cancel = text('button', 'Cancel', 'btn');
+  send.onclick = async () => {
+    await sendReport({ ...info, site, comment: ta.value });
+    box.replaceChildren(text('p', 'Thanks, sent. This helps fix it.'));
+  };
+  cancel.onclick = () => box.remove();
+  row.append(send, ' ', cancel);
+  box.append(row);
+  container.append(box);
+  log.scrollTop = log.scrollHeight;
 }
 
 // ---- Errors ----
@@ -393,6 +462,28 @@ function errorCard(m, q) {
     else { c.remove(); send(q); }
   };
 }
+
+// ---- Rating ask: once after things went well (a finished task counts 3, a good answer 1).
+// "Not now" asks once more two weeks later; after that, or after "Rate it", never again.
+const REVIEWS = 'https://chromewebstore.google.com/detail/chatgpt-browser-extension/nhddlbkakdlmkogdnmbadepphblklknl/reviews';
+const RATE_AFTER = 4, RATE_AGAIN_DAYS = 14;
+async function goodMoment(points) {
+  const { rate = { good: 0, state: 'new' } } = await chrome.storage.local.get('rate');
+  if (rate.state === 'done' || rate.state === 'never') return;
+  rate.good += points;
+  const due = rate.good >= RATE_AFTER && (rate.state === 'new' || Date.now() - (rate.at || 0) > RATE_AGAIN_DAYS * 864e5);
+  await chrome.storage.local.set({ rate });
+  if (due && $('statsAsk').hidden && $('shareAsk').hidden && await mayPrompt('rate')) { $('rateAsk').hidden = false; notePrompt('rate'); }
+}
+async function rateChoice(yes) {
+  const { rate = { good: 0, state: 'new' } } = await chrome.storage.local.get('rate');
+  $('rateAsk').hidden = true;
+  if (yes) { rate.state = 'done'; window.open(REVIEWS, '_blank'); }
+  else { rate.state = rate.state === 'later' ? 'never' : 'later'; rate.at = Date.now(); rate.good = 0; }
+  await chrome.storage.local.set({ rate });
+}
+$('rateYes').onclick = () => rateChoice(true);
+$('rateNo').onclick = () => rateChoice(false);
 
 function notice(msg, label) {
   const c = document.createElement('div');
@@ -440,7 +531,7 @@ async function doTask(task, opts = {}) {
   if (!opts.shown) bubble('user', task, true);
   const card = document.createElement('div');
   card.className = 'msg assistant task';
-  card.innerHTML = '<div class="task-head"><span class="spin"></span><span class="task-status">Starting…</span><button class="link answer-instead" type="button">Just answer instead</button></div><ol class="task-steps"></ol><div class="task-slot"></div><div class="body"></div>';
+  card.innerHTML = '<div class="task-head"><span class="spin"></span><span class="task-status">Starting…</span><span class="task-time"></span><button class="link answer-instead" type="button">Just answer instead</button></div><ol class="task-steps"></ol><div class="task-slot"></div><div class="body"></div>';
   log.append(card);
   // Wrong call? Stop acting and answer the message as a question.
   card.querySelector('.answer-instead').onclick = () => {
@@ -452,6 +543,12 @@ async function doTask(task, opts = {}) {
   const addStep = (t, cls) => { const li = text('li', t, cls); steps.append(li); scroll(); return li; };
   const tally = { steps: 0, approvals: 0, allowed: 0, skipped: 0, t0: Date.now() };
   track('doit_start', { via: opts.via || 'typed' });
+  // Live progress so a long task never looks stuck: "· step 4 · 0:38".
+  const timeEl = card.querySelector('.task-time');
+  const tick = setInterval(() => {
+    const s = Math.round((Date.now() - tally.t0) / 1000);
+    timeEl.textContent = ` · ${tally.steps ? `step ${tally.steps} · ` : ''}${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  }, 1000);
   let final = '';
   const ui = {
     status: t => { statusEl.textContent = t; },
@@ -510,12 +607,34 @@ async function doTask(task, opts = {}) {
   } finally {
     agentCtrl = null;
     waiting = null;
+    clearInterval(tick);
+    { const t = Math.round((Date.now() - tally.t0) / 1000); timeEl.textContent = ` · ${tally.steps} step${tally.steps === 1 ? '' : 's'} · ${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; }
     toggleBusy(false);
     card.querySelector('.spin')?.remove();
     statusEl.textContent = res.done ? 'Finished' : res.stopped ? 'Stopped' : res.exhausted ? 'Paused' : 'Ended';
     track('doit_end', { outcome: res.done ? 'done' : res.stopped ? 'stopped' : res.exhausted ? 'exhausted' : 'error',
       steps: tally.steps, secs: (Date.now() - tally.t0) / 1000, approvals: tally.approvals, allowed: tally.allowed, skipped: tally.skipped });
     if (res.stopped && !final) ui.done('Stopped.');
+    const outcome = res.done ? 'done' : res.stopped ? 'stopped' : res.exhausted ? 'exhausted' : 'error';
+    const info = () => ({ kind: 'task', outcome, task: opts.original || task, n: tally.steps, secs: (Date.now() - tally.t0) / 1000,
+      steps: [...steps.querySelectorAll('li:not(.thought)')].map(li => li.textContent) });
+    if (!card.dataset.answerInstead) {
+      const bar = document.createElement('div');
+      bar.className = 'tools';
+      thumbs(bar, info);
+      if (!res.done) {
+        const r = text('button', "Didn't work? Report it", 'report-link');
+        r.onclick = () => { r.remove(); reportBox(card, { ...info(), rating: 'down' }); };
+        bar.append(r);
+      }
+      card.append(bar);
+      if (await sharesTasks()) sendReport({ ...info(), auto: true, site: await currentSite() });
+    }
+    if (res.done) {
+      goodMoment(3);
+      const { statsOptIn, shareTasks } = await chrome.storage.local.get(['statsOptIn', 'shareTasks']);
+      if (statsOptIn === true && shareTasks === undefined && $('rateAsk').hidden && await mayPrompt('share')) { $('shareAsk').hidden = false; notePrompt('share'); }
+    }
     messages.push({ role: 'assistant', text: final || statusEl.textContent });
     card.querySelector('.answer-instead')?.remove();
     save();

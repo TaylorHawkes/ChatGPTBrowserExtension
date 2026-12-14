@@ -34,8 +34,16 @@
 
 <footer id="composerWrap">
   <div id="statsAsk" class="stats-ask" hidden>
-    <p><b>Help improve the extension?</b> Share anonymous usage counts, like "sign-in worked" or "a task finished". Never your questions, answers, pages or sites. <a href="https://chatgptbrowserextension.com/privacy/#usage-counts" target="_blank" rel="noopener">What's sent</a></p>
-    <button id="statsYes" class="btn primary" type="button">Yes, share counts</button> <button id="statsNo" class="btn" type="button">No thanks</button>
+    <p><b>Help improve the extension?</b> Share anonymous usage counts and the tasks you ask it to do: your request, the site's name and the steps it took. Never page text, ChatGPT's answers, or anything you type into pages. <a href="https://chatgptbrowserextension.com/privacy/#usage-counts" target="_blank" rel="noopener">What's sent</a></p>
+    <button id="statsYes" class="btn primary" type="button">Yes, share</button> <button id="statsNo" class="btn" type="button">No thanks</button>
+  </div>
+  <div id="shareAsk" class="stats-ask" hidden>
+    <p><b>Help make tasks better?</b> Share the tasks you ask it to do: your request, the site's name and the steps it took. Never page text or anything you type into pages. You can turn this off in Settings.</p>
+    <button id="shareYes" class="btn primary" type="button">Yes, share tasks</button> <button id="shareNo" class="btn" type="button">No thanks</button>
+  </div>
+  <div id="rateAsk" class="stats-ask" hidden>
+    <p><b>Enjoying ChatGPT Browser Extension?</b> A quick rating in the Chrome Web Store helps other people find it.</p>
+    <button id="rateYes" class="btn primary" type="button">Rate it</button> <button id="rateNo" class="btn" type="button">Not now</button>
   </div>
   <div id="context" class="context"></div>
   <div id="quick" class="quick"></div>
@@ -50,6 +58,20 @@
   </form>
   <div class="plan" id="plan"></div>
 </footer>
+
+<div id="feedback" class="modal" hidden>
+  <form class="modal-card fb" id="fbForm">
+    <h2>Send feedback</h2>
+    <div class="fb-topic">
+      <label><input type="radio" name="topic" value="problem" checked> Something's not working</label>
+      <label><input type="radio" name="topic" value="idea"> Idea or feature request</label>
+    </div>
+    <textarea id="fbText" rows="5" maxlength="2000" placeholder="What happened, or what would you like it to do?" required></textarea>
+    <input id="fbEmail" type="email" maxlength="200" placeholder="Email, only if you'd like a reply (optional)">
+    <p class="small">Goes straight to the developer. Includes your message, your email if you add one, and the extension version.</p>
+    <div class="fb-row"><button class="btn" type="button" id="fbCancel">Cancel</button><button class="btn primary" type="submit">Send</button></div>
+  </form>
+</div>
 
 <div id="welcome" class="modal" hidden>
   <div class="modal-card">

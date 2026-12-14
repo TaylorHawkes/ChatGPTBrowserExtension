@@ -721,6 +721,7 @@ def usage_counts_are_opt_in_and_content_free():
 def signout():
     p = T.ctx.new_page()
     p.goto(T.url('options.html'))
+    p.wait_for_selector('#signOut:visible, #acctOut:not([hidden])', timeout=10000)
     if p.is_visible('#signOut'):
         p.click('#signOut')
         p.wait_for_selector('#acctOut:not([hidden])')
@@ -843,6 +844,183 @@ def free_back_then_plus_on_free_account_still_explains():
     p.close()
 
 
+@test
+def rating_ask_after_good_answers_once():
+    # A rating card appears after a few good answers; "Not now" hides it and waits; "Rate it" never asks again.
+    if not T.local('account').get('account'):
+        mock('/__reset', {})
+        T.sweval("() => chrome.storage.local.remove('authStatus')")
+        sign_in()
+    T.sweval("() => chrome.storage.local.set({rate: {good: 0, state: 'new'}, statsOptIn: false, welcomed: true, prompts: {}})")
+    page, panel, tid = T.panel_for(PAGES + '/article.html')
+    for i in range(3):
+        ask(panel, f'/ask question {i}?')
+    assert not panel.is_visible('#rateAsk')
+    ask(panel, '/ask question 3?')
+    panel.wait_for_selector('#rateAsk:not([hidden])', timeout=5000)
+    assert 'Chrome Web Store' in panel.inner_text('#rateAsk')
+    panel.click('#rateNo')
+    assert not panel.is_visible('#rateAsk')
+    r = T.local('rate')['rate']
+    assert r['state'] == 'later' and r['good'] == 0, r
+    for i in range(4):
+        ask(panel, f'/ask again {i}?')
+    assert not panel.is_visible('#rateAsk')   # too soon after "Not now"
+    # Two weeks later it asks once more; "Rate it" opens the reviews page and stops asking.
+    T.sweval("() => chrome.storage.local.get(['rate', 'prompts']).then(({rate, prompts}) => chrome.storage.local.set({rate: {...rate, at: Date.now() - 15 * 864e5}, prompts: {...prompts, last: Date.now() - 15 * 864e5}}))")
+    ask(panel, '/ask later?')
+    panel.wait_for_selector('#rateAsk:not([hidden])', timeout=5000)
+    with T.ctx.expect_page() as pi:
+        panel.click('#rateYes')
+    assert pi.value.url.endswith('/nhddlbkakdlmkogdnmbadepphblklknl/reviews'), pi.value.url
+    pi.value.close()
+    assert T.local('rate')['rate']['state'] == 'done'
+    for i in range(4):
+        ask(panel, f'/ask done {i}?')
+    assert not panel.is_visible('#rateAsk')
+    page.close(); panel.close()
+
+
+@test
+def free_button_straight_to_free_signin():
+    # The main free path: pick Free on the plan picker, then Continue, with no Plus attempt first.
+    signout()
+    mock('/__reset', {})
+    T.sweval("() => chrome.storage.local.remove('authStatus')")
+    p = T.ctx.new_page()
+    p.goto(T.url('signin.html'))
+    p.click('#freeLink')
+    p.wait_for_selector('#free:not([hidden])')
+    assert not p.is_visible('#freeWhy')
+    p.click('#freeGo')
+    p.wait_for_selector('#done:not([hidden])', timeout=15000)
+    assert 'ChatGPT Free' in p.inner_text('.who')
+    log = mock('/__log')
+    assert not any(e['path'].startswith('/api/accounts/authorize') for e in log), 'official sign-in should not be tried'
+    assert any(e['path'].startswith('/oauth/authorize') for e in log)
+    assert T.local('account')['account']['method'] == 'free'
+    p.close()
+
+
+# ---------------------------------------------------------------- feedback and task reports
+
+def ensure_signed_in():
+    if not T.local('account').get('account'):
+        mock('/__reset', {})
+        T.sweval("() => chrome.storage.local.remove('authStatus')")
+        sign_in()
+
+@test
+def answer_thumbs_down_report_shows_and_sends_only_listed():
+    ensure_signed_in()
+    T.sweval("() => chrome.storage.local.set({shareTasks: false, welcomed: true})")
+    page, panel, tid = T.panel_for(PAGES + '/article.html')
+    ask(panel, 'Who is quoted here?')
+    n = len(T.reports)
+    panel.locator('.msg.assistant .tools .thumb[aria-label="Not good"]').last.click()
+    box = panel.locator('.report').last
+    box.wait_for()
+    txt = box.inner_text()
+    assert 'Who is quoted here?' in txt and '127.0.0.1' in txt, txt
+    assert len(T.reports) == n, 'nothing is sent before Send'
+    box.locator('textarea').fill('Wrong person')
+    box.locator('button', has_text='Send').click()
+    panel.wait_for_function("() => document.querySelector('.report').innerText.includes('Thanks')")
+    r = T.reports[-1]
+    assert r['kind'] == 'answer' and r['rating'] == 'down' and r['task'] == 'Who is quoted here?' and r['comment'] == 'Wrong person', r
+    assert r['site'] == '127.0.0.1' and 'Mock reply' not in json.dumps(r) and 'Honeybee' not in json.dumps(r), r
+    page.close(); panel.close()
+
+
+@test
+def task_report_link_and_auto_share_redacts_typing():
+    ensure_signed_in()
+    reset_fixture_state()
+    mock('/__reset', {})
+    T.sweval("() => chrome.storage.local.set({shareTasks: true})")
+    page, panel, tid = T.panel_for(PAGES + '/agent/quiz.html')
+    n = len(T.reports)
+    r = run_task(panel, 'MOCK_QUIZ answer it')
+    assert r['status'] == 'Finished', r
+    panel.wait_for_function("n => document.querySelectorAll('.msg.task .tools').length > 0", arg=0)
+    card = panel.locator('.msg.task').last
+    assert card.locator('.thumb').count() == 2 and card.locator('.report-link').count() == 0  # finished: no "Didn't work?"
+    t0 = time.time()
+    while len(T.reports) == n and time.time() - t0 < 5: time.sleep(0.2)
+    auto = T.reports[-1]
+    assert auto.get('auto') is True and auto['kind'] == 'task' and auto['outcome'] == 'done' and auto['task'] == 'MOCK_QUIZ answer it', auto
+    blob = json.dumps(auto)
+    assert 'zebra' not in blob, auto
+    # Typed text, clipboard contents and full URLs are stripped from steps before sending.
+    cleaned = panel.evaluate("""async () => { const m = await import('./stats.js'); return [
+      m.cleanStep('Typed “jane@secret.com” into “Email” and pressed Enter'), m.cleanStep('Copied to clipboard: card 4242'),
+      m.cleanStep('Opened https://shop.example.com/account?token=abc'), m.cleanStep('Clicked “Add to cart”')]; }""")
+    assert cleaned == ['Typed “…” into “Email” and pressed Enter', 'Copied to clipboard', 'Opened shop.example.com', 'Clicked “Add to cart”'], cleaned
+    assert auto['site'] == '127.0.0.1'
+    # Stopped task: the quiet "Didn't work? Report it" line appears; nothing extra is sent without Send.
+    T.sweval("() => chrome.storage.local.set({shareTasks: false})")
+    page2, panel2, tid2 = T.panel_for(PAGES + '/agent/feed.html')
+    panel2.fill('#input', '/do MOCK_FOREVER keep scrolling')
+    panel2.press('#input', 'Enter')
+    panel2.wait_for_function("() => document.querySelectorAll('.task-steps li.ok').length >= 1", timeout=20000)
+    panel2.wait_for_function("() => /step \\d+ · \\d+:\\d\\d/.test(document.querySelector('.task-time').textContent)", timeout=5000)  # live progress
+    panel2.click('#stop')
+    panel2.wait_for_selector('.report-link', timeout=10000)
+    m = len(T.reports)
+    panel2.click('.report-link')
+    panel2.locator('.report button', has_text='Send').click()
+    panel2.wait_for_function("() => document.querySelector('.report').innerText.includes('Thanks')")
+    rep = T.reports[-1]
+    assert len(T.reports) == m + 1 and rep['outcome'] == 'stopped' and rep['rating'] == 'down' and not rep.get('auto'), rep
+    for p_ in (page, panel, page2, panel2): p_.close()
+
+
+@test
+def feedback_form_from_footer():
+    ensure_signed_in()
+    page, panel, tid = T.panel_for(PAGES + '/article.html')
+    panel.click('#plan .fb-link')
+    panel.wait_for_selector('#feedback:not([hidden])')
+    panel.check('input[name=topic][value=idea]')
+    panel.fill('#fbText', 'Please add Firefox support')
+    panel.click('#fbForm button[type=submit]')
+    panel.wait_for_selector('#feedback', state='hidden')
+    r = T.reports[-1]
+    assert r['kind'] == 'feedback' and r['topic'] == 'idea' and r['comment'] == 'Please add Firefox support' and not r.get('email'), r
+    page.close(); panel.close()
+
+
+@test
+def prompts_limited_to_one_per_day():
+    ensure_signed_in()
+    T.sweval("() => chrome.storage.local.set({rate: {good: 3, state: 'new'}, prompts: {last: Date.now() - 3600e3}, statsOptIn: false, welcomed: true})")
+    page, panel, tid = T.panel_for(PAGES + '/article.html')
+    ask(panel, '/ask anything?')
+    ask(panel, '/ask anything else?')
+    assert not panel.is_visible('#rateAsk'), 'another prompt was shown within a day'
+    T.sweval("() => chrome.storage.local.set({prompts: {last: Date.now() - 25 * 3600e3}})")
+    ask(panel, '/ask one more?')
+    panel.wait_for_selector('#rateAsk:not([hidden])', timeout=5000)
+    page.close(); panel.close()
+
+
+@test
+def share_tasks_asked_only_of_people_who_said_yes_to_counts():
+    ensure_signed_in()
+    reset_fixture_state()
+    for opt, expect in ((False, False), (True, True)):
+        mock('/__reset', {})
+        T.sweval(f"() => chrome.storage.local.set({{statsOptIn: {str(opt).lower()}, prompts: {{}}, rate: {{good: 0, state: 'done'}}}}).then(() => chrome.storage.local.remove('shareTasks'))")
+        page, panel, tid = T.panel_for(PAGES + '/agent/quiz.html')
+        r = run_task(panel, 'MOCK_QUIZ answer it')
+        panel.wait_for_timeout(800)
+        assert panel.is_visible('#shareAsk') == expect, (opt, r['status'])
+        if expect:
+            panel.click('#shareNo')
+            assert T.local('shareTasks')['shareTasks'] is False
+        page.close(); panel.close()
+
+
 def main():
     flt = sys.argv[1] if len(sys.argv) > 1 else ''
     procs, servers = start_servers()
@@ -851,6 +1029,12 @@ def main():
         with sync_playwright() as pw:
             T.launched = time.time()
             T.ctx, T.sw, T.ext = launch(pw, ext)
+            # Task reports and feedback never reach the real server from tests.
+            T.reports = []
+            def _rep(route):
+                T.reports.append(json.loads(route.request.post_data or '{}'))
+                route.fulfill(status=204, body='')
+            T.ctx.route('https://chatgptbrowserextension.com/api/r', _rep)
             T.sweval("base => chrome.storage.local.set({dev: {authBase: base, apiBase: base + '/v1', freeApiBase: base + '/codex'}})", MOCK)
             time.sleep(1.5)
             for fn in TESTS:

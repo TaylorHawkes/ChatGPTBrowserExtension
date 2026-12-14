@@ -11,6 +11,8 @@ const ENDPOINT = 'https://chatgptbrowserextension.com/api/e';
 // Allowed values for each property. Numbers are clamped; anything else is dropped.
 const ALLOWED = {
   method: ['chatgpt', 'free', 'apikey'],
+  rating: ['up', 'down'],
+  kind: ['task', 'answer'],
   code: ['denied', 'permission', 'state', 'network', 'not_eligible', 'expired', 'signed_out', 'unauthorized',
          'rate_limit', 'no_permission', 'bad_request', 'server', 'other'],
   via: ['typed', 'quick', 'menu', 'routed', 'forced'],
@@ -79,4 +81,49 @@ export function signinCode(msg = '') {
   if (/network|fetch|connect|timeout/i.test(msg)) return 'network';
   if (/plus|pro|eligible|plan/i.test(msg)) return 'not_eligible';
   return 'other';
+}
+
+// ---- Task reports and feedback (only what the user chose to send) ----
+// Sent when the user presses a report/feedback button, or for every task if they
+// turned on "share the tasks I ask it to do". Contains what they asked, the site's
+// domain, the steps taken with anything typed removed, and their optional comment.
+// Never page text, answers, passwords or full URLs.
+const REPORT_URL = 'https://chatgptbrowserextension.com/api/r';
+
+export function cleanStep(s = '') {
+  return String(s)
+    .replace(/^Typed “[\s\S]*?” into/, 'Typed “…” into')
+    .replace(/^Copied to clipboard:[\s\S]*/, 'Copied to clipboard')
+    .replace(/^Opened (\S+)/, (_, u) => { try { return 'Opened ' + new URL(u).hostname; } catch { return 'Opened a page'; } })
+    .slice(0, 160);
+}
+
+export function siteOf(url) {
+  try { const u = new URL(url); return /^https?:$/.test(u.protocol) ? u.hostname : ''; } catch { return ''; }
+}
+
+export async function sharesTasks() {
+  return (await chrome.storage.local.get('shareTasks')).shareTasks === true;
+}
+
+export async function sendReport(r) {
+  try {
+    const { installId, statsOptIn } = await chrome.storage.local.get(['installId', 'statsOptIn']);
+    const body = { ...r, v: chrome.runtime.getManifest().version, id: statsOptIn === true && installId ? installId : '' };
+    if (body.steps) body.steps = body.steps.map(cleanStep);
+    await fetch(REPORT_URL, { method: 'POST', mode: 'no-cors', headers: { 'content-type': 'text/plain' }, body: JSON.stringify(body), keepalive: true });
+    return true;
+  } catch { return false; }
+}
+
+// Prompt budget: at most one ask (rating, sharing question...) per day, each at most twice ever.
+export async function mayPrompt(name) {
+  const { prompts = {} } = await chrome.storage.local.get('prompts');
+  if (Date.now() - (prompts.last || 0) < 864e5) return false;
+  return (prompts[name] || 0) < 2;
+}
+export async function notePrompt(name) {
+  const { prompts = {} } = await chrome.storage.local.get('prompts');
+  prompts.last = Date.now(); prompts[name] = (prompts[name] || 0) + 1;
+  await chrome.storage.local.set({ prompts });
 }

@@ -97,7 +97,8 @@ textarea { flex: 1; border: 0; resize: none; outline: none; background: none; co
 .mode.on { background: var(--bg); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.12); font-weight: 600; }
 .beta { font-size: .72em; color: var(--accent); font-weight: 600; margin-left: 2px; }
 .task { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: var(--soft); }
-.task-head { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: .9em; }
+.task-head { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: .9em; position: sticky; top: -14px; z-index: 1; background: var(--soft); margin: -10px -12px 0; padding: 10px 12px 6px; border-radius: 12px 12px 0 0; }
+.task-time { font-weight: 400; color: var(--muted); }
 .spin { width: 12px; height: 12px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .task-steps { margin: 8px 0 4px; padding-left: 20px; font-size: .88em; }
@@ -114,3 +115,19 @@ textarea { flex: 1; border: 0; resize: none; outline: none; background: none; co
 .stats-ask { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin: 0 0 8px; background: var(--soft); font-size: 12.5px; }
 .stats-ask p { margin: 0 0 8px; line-height: 1.45; }
 .stats-ask .btn { font-size: 12.5px; }
+
+/* Feedback: thumbs, report box, feedback form */
+.tools .thumb { font-size: .95em; padding: 2px 5px; }
+.tools .thumb.on { color: var(--accent); background: var(--soft); }
+.tools .thanks { color: var(--muted); font-size: .82em; align-self: center; }
+.report-link { border: 0; background: none; color: var(--muted); font-size: .82em; padding: 2px 0; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.report { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin: 8px 0 0; background: var(--soft); font-size: 12.5px; }
+.report p { margin: 0 0 6px; }
+.report ul { margin: 0 0 8px; padding-left: 18px; color: var(--muted); }
+.report li { margin: 2px 0; overflow-wrap: anywhere; }
+.report textarea, .fb textarea, .fb input[type=email] { width: 100%; box-sizing: border-box; border: 1px solid var(--line); border-radius: 8px; padding: 8px; font: inherit; background: var(--bg); color: var(--ink); margin: 0 0 8px; }
+.fb { text-align: left; max-width: 360px; width: 100%; }
+.fb h2 { margin: 0 0 10px; font-size: 17px; }
+.fb-topic { display: grid; gap: 6px; margin: 0 0 10px; font-size: 13.5px; }
+.fb-row { display: flex; justify-content: flex-end; gap: 8px; }
+.plan .fb-link { border: 0; background: none; padding: 0; color: inherit; text-decoration: underline; cursor: pointer; font: inherit; }
