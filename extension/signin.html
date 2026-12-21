@@ -7,6 +7,13 @@
 <link rel="stylesheet" href="page.css">
 <style>
   body { background: var(--soft); min-height: 100vh; }
+  /* Nothing shows until the page knows whether you're signed in, so the Connect button never flashes on the way back from OpenAI. */
+  body:not(.ready) .card { visibility: hidden; }
+  /* Embedded in chatgptbrowserextension.com/connect/: the site page has the header and background. */
+  .embed body { background: transparent; min-height: 0; }
+  .embed .top, .embed .below { display: none; }
+  .embed .wrap { padding: 2px 2px 6px; }
+  .embed .card { box-shadow: none; }
   .top { max-width: 960px; margin: 0 auto; padding: 20px 24px; display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 15px; }
   .top img { width: 26px; height: 26px; border-radius: 7px; }
   .wrap { display: flex; justify-content: center; padding: 32px 20px 0; }
@@ -30,12 +37,25 @@
   .stats .btn { border: 1px solid #d0d7de; background: #fff; border-radius: 999px; padding: 6px 14px; cursor: pointer; margin-right: 6px; font: inherit; }
   .stats .btn.primary { background: #111; color: #fff; border-color: #111; }
   .who { text-align: center; color: var(--muted); font-size: 14px; margin: 0 0 22px; }
+  .how { border: 1px solid var(--line); border-radius: 14px; padding: 18px; text-align: center; }
+  .how-title { font-weight: 600; margin: 0 0 12px; font-size: 15px; }
+  .how-row { display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap; margin: 0 0 16px; font-size: 14px; }
+  .how-opt { display: inline-flex; align-items: center; gap: 6px; background: var(--soft); border-radius: 10px; padding: 8px 12px; }
+  .how-or { color: var(--muted); font-size: 13px; }
+  .how-icon { width: 22px; height: 22px; border-radius: 6px; vertical-align: middle; }
+  kbd { border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 6px; padding: 1px 6px; font: 600 12px/1.6 inherit; background: var(--bg); }
+  .pin { font-size: 12.5px; color: var(--muted); margin: 12px 0 0; }
+  .try { text-align: center; font-size: 14px; color: var(--muted); margin: 18px 0 0; line-height: 1.5; }
   .tries { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
   .tries li { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; font-size: 14px; color: var(--muted); }
   .tries b { color: var(--ink); display: block; font-weight: 600; margin-bottom: 2px; }
   .settings { text-align: center; font-size: 13px; margin: 18px 0 0; }
   #pending { text-align: center; }
   #error { text-align: center; font-size: 14px; margin: 16px 0 0; }
+  #error.note { color: var(--ink); background: var(--soft); border-radius: 12px; padding: 12px 14px; }
+  .chrome-ask { text-align: center; font-size: 13px; color: var(--muted); margin: 10px 0 0; }
+  .heads-up { text-align: center; font-size: 12.5px; color: var(--muted); margin: 6px 0 0; }
+  .tip { font-size: 13.5px; color: var(--muted); line-height: 1.5; margin: 14px 0 0; }
   .alt { text-align: center; font-size: 13.5px; margin: 14px 0 0; }
   .linkbtn { background: none; border: 0; padding: 0; color: var(--accent); font: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
   .free-note { background: var(--soft); border-radius: 12px; padding: 12px 14px; font-size: 14px; margin: 0 0 18px; line-height: 1.5; }
@@ -43,29 +63,19 @@
   .steps li { display: flex; gap: 12px; font-size: 14px; color: var(--muted); line-height: 1.5; }
   .steps b { display: block; color: var(--ink); font-weight: 600; }
   .steps .n { flex: none; width: 26px; height: 26px; border-radius: 50%; background: var(--soft); color: var(--ink); display: grid; place-items: center; font-weight: 600; font-size: 13px; }
-  .pick-q { text-align: center; font-weight: 600; font-size: 15px; margin: 0 0 12px; }
-  .pick { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-  .plan { border: 1.5px solid var(--line); background: var(--bg); border-radius: 14px; padding: 16px 12px; cursor: pointer; font: inherit; color: var(--ink); text-align: center; transition: border-color .15s, box-shadow .15s; }
-  .plan:hover, .plan:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 15%, transparent); outline: none; }
-  .plan b { display: block; font-size: 16px; margin-bottom: 3px; }
-  .plan span { font-size: 13px; color: var(--muted); }
 </style>
 </head>
 <body>
 <header class="top"><img src="logo.png" alt=""><span>ChatGPT Browser Extension</span></header>
 <main class="wrap">
   <div class="card">
-    <div class="ok-badge" id="okBadge" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5L19 7"/></svg></div>
-    <h1 id="title">Connect your ChatGPT account</h1>
+        <h1 id="title">Connect your ChatGPT account</h1>
     <p class="lead" id="lead">ChatGPT in a sidebar on every page. Ask about what you're reading, or have it click, type and fill things in for you.</p>
 
     <section id="start">
-      <p class="pick-q">Which ChatGPT plan do you have?</p>
-      <div class="pick">
-        <button id="freeLink" class="plan" type="button"><b>Free</b><span>The free ChatGPT plan</span></button>
-        <button id="go" class="plan" type="button"><b>Plus or Pro</b><span>A paid ChatGPT plan</span></button>
-      </div>
-      <p class="need">Not sure? Choose Free. It works with every plan.</p>
+      <button id="go" class="chatgpt-btn" type="button">Connect with ChatGPT</button>
+      <p class="chrome-ask">Works with every ChatGPT plan, free or paid. Chrome will ask to let the extension talk to OpenAI. Choose <b>Allow</b>.</p>
+      <p class="heads-up">OpenAI's page may say "Codex": that's its sign-in for apps. It may also ask you to confirm a phone number the first time.</p>
       <ul class="points">
         <li><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.5 5.5L20 11l-5.5 2.5L12 19l-2.5-5.5L4 11l5.5-2.5z"/></svg></span>
           <span><b>Uses the ChatGPT account you already have</b>No extra subscription and nothing to pay. Free and paid plans both work.</span></li>
@@ -84,29 +94,33 @@
         <li><span class="n">3</span><span><b>Start asking</b>The tab closes by itself and the sidebar is ready. It's included with your free plan.</span></li>
       </ol>
       <button id="freeGo" class="chatgpt-btn">Continue to OpenAI</button>
+      <p class="chrome-ask">Chrome will ask to let the extension talk to OpenAI. Choose <b>Allow</b>.</p>
       <p class="alt"><button id="freeBack" class="linkbtn" type="button">Back</button></p>
     </section>
 
     <section id="pending" hidden>
-      <p class="status pulse">Finish signing in to ChatGPT in the other tab…</p>
+      <p class="status pulse" id="pendingMsg">Finish signing in on OpenAI's page.</p>
+      <p class="tip" id="pendingTip">Pick your ChatGPT account or sign in there. If it says "Codex", that's normal: it's OpenAI's sign-in for apps.</p>
+      <button id="pendingGo" class="chatgpt-btn" type="button">Continue to OpenAI</button>
       <button id="again" class="btn">Open the sign-in tab again</button>
     </section>
 
     <section id="done" hidden>
-      <p class="who">Connected as <b id="who"></b><span id="whoPlan"></span></p>
-      <ul class="tries">
-        <li><b>Open the sidebar</b>Click the extension's icon or press <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd> on any page. Pin the icon from Chrome's puzzle-piece menu.</li>
-        <li><b>Ask about the page</b>"Summarize this", "what's the catch in these terms?", "compare these two tabs".</li>
-        <li><b>Have it do things</b>"Add the cheapest blue tee in M to my cart", "unsubscribe me from this", "make my reply more professional".</li>
-      </ul>
-      <p class="settings"><a href="options.html">Settings</a></p>
+      <p class="who">Connected as <b id="who"></b><span id="whoPlan"></span> · <button id="otherAccount" class="linkbtn" type="button">Not you?</button></p>
+      <div class="how">
+        <p class="how-title">To open it on any page</p>
+        <div class="how-row">
+          <span class="how-opt">Click <img src="logo.png" alt="the extension's icon" class="how-icon"> in Chrome's toolbar</span>
+          <span class="how-or">or press</span>
+          <span class="how-opt"><kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>C</kbd></span>
+        </div>
+        <button id="openPanel" class="chatgpt-btn" type="button">Try it: open the sidebar</button>
+        <p class="pin">Don't see the icon? Click the puzzle piece in Chrome's toolbar and pin <b>ChatGPT Browser Extension</b>.</p>
+      </div>
+      <p class="try">Then just ask, like “Email Susan that I'm running late” or “Find me a flight to Tampa this weekend.”</p>
+      <p class="settings"><a href="options.html" id="settingsLink">Settings</a></p>
     </section>
 
-    <div class="stats" id="statsAsk" hidden>
-      <p><b>Help improve the extension?</b> Share anonymous usage counts, like "sign-in worked" or "a task finished in 6 steps". Never your questions, ChatGPT's answers, page text or which sites you visit. You can change this any time in Settings. <a href="https://chatgptbrowserextension.com/privacy/#usage-counts" target="_blank" rel="noopener">What's sent</a></p>
-      <button id="statsYes" class="btn primary" type="button">Yes, share counts</button>
-      <button id="statsNo" class="btn" type="button">No thanks</button>
-    </div>
     <p class="error" id="error" hidden></p>
   </div>
 </main>

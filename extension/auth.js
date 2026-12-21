@@ -62,6 +62,19 @@ async function hostId() {
   return hostId;
 }
 
+// What to call the user's plan. The free-account sign-in works for every plan
+// and tells us which one it is; the older plan sign-in is paid plans only.
+const PLAN_NAMES = { free: 'Free', plus: 'Plus', pro: 'Pro', go: 'Go', team: 'Team', business: 'Business', enterprise: 'Enterprise', edu: 'Edu' };
+export function isFreePlan(account) {
+  return account?.method === 'free' && (!account.plan || account.plan === 'free');
+}
+export function planLabel(account) {
+  if (!account) return '';
+  if (account.method !== 'free') return 'ChatGPT plan';
+  const p = (account.plan || 'free').toLowerCase();
+  return 'ChatGPT ' + (PLAN_NAMES[p] || p.charAt(0).toUpperCase() + p.slice(1));
+}
+
 export async function getAccount() {
   const { account } = await chrome.storage.local.get('account');
   return account || null;
@@ -72,8 +85,8 @@ async function setStatus(status) {
 }
 
 // Step 1: open OpenAI's sign-in page in a tab.
-export async function startSignIn(method = 'chatgpt') {
-  if (method === 'free') return startFreeSignIn();
+export async function startSignIn(method = 'chatgpt', { tabId, pickAccount, returnTo } = {}) {
+  if (method === 'free') return startFreeSignIn({ tabId, pickAccount, returnTo });
   const ep = await endpoints();
   const previous = await getAccount();
   const state = random(), nonce = random(), verifier = random(48);
@@ -101,7 +114,19 @@ export async function startSignIn(method = 'chatgpt') {
   track('signin_start', { method: 'chatgpt' });
 }
 
-async function startFreeSignIn() {
+// The ChatGPT account this browser is logged into, if any. Handing its email to
+// OpenAI's sign-in skips the "Choose an account to continue to Codex" page, which
+// people often stopped at. It stays in the browser: it only goes to OpenAI.
+async function chatgptEmail(ep) {
+  const url = ep.dev ? `${ep.auth}/api/auth/session` : 'https://chatgpt.com/api/auth/session';
+  try {
+    const r = await fetch(url, { credentials: 'include', signal: AbortSignal.timeout(3000) });
+    const j = r.ok ? await r.json() : {};
+    return typeof j?.user?.email === 'string' && j.user.email.includes('@') ? j.user.email : '';
+  } catch { return ''; }
+}
+
+async function startFreeSignIn({ fallback = false, tabId, pickAccount = false, returnTo = '' } = {}) {
   const ep = await endpoints();
   const state = random(), verifier = random(48);
   const challenge = b64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
@@ -118,11 +143,45 @@ async function startFreeSignIn() {
     originator: 'chatgpt_browser_extension',
   });
   const previous = await getAccount();
-  if (previous?.email) params.set('login_hint', previous.email);
-  const tab = await chrome.tabs.create({ url: `${ep.auth}/oauth/authorize?${params}` });
-  await chrome.storage.session.set({ pendingAuth: { method: 'free', state, verifier, tabId: tab.id, startedAt: Date.now() } });
-  await setStatus({ state: 'pending', method: 'free' });
-  track('signin_start', { method: 'free' });
+  const hint = pickAccount ? '' : previous?.email || await chatgptEmail(ep);
+  if (hint) params.set('login_hint', hint);
+  const url = `${ep.auth}/oauth/authorize?${params}`;
+  // Started from the sign-in page: go to OpenAI in that same tab and come back
+  // to it when done, so no tabs open or close along the way.
+  const tab = tabId ? await chrome.tabs.update(tabId, { url }).catch(() => null) : null;
+  const t = tab || await chrome.tabs.create({ url });
+  await chrome.storage.session.set({ pendingAuth: { method: 'free', state, verifier, tabId: t.id, sameTab: !!tab, returnTo: /^https:\/\/chatgptbrowserextension\.com\//.test(returnTo) ? returnTo : '', startedAt: Date.now() } });
+  await setStatus({ state: 'pending', method: 'free', fallback });
+  track('signin_start', { method: 'free', hint: hint ? 'yes' : 'no' });
+}
+
+// Where sign-ins stall: remember which OpenAI page the sign-in tab is on (the
+// page name only, like "log-in" or "add-phone"). If the tab is closed before
+// signing in finishes, count it with that page name and offer to try again.
+const STEPS = ['log-in', 'create-account', 'email-verification', 'about-you', 'add-phone', 'phone-verification', 'choose-an-account', 'consent', 'authorize', 'error'];
+export function authStep(url) {
+  let path;
+  try { path = new URL(url).pathname; } catch { return null; }
+  const parts = path.split('/').filter(Boolean);
+  if (parts.some(x => /consent/.test(x))) return 'consent';
+  if (parts.some(x => /authorize/.test(x))) return 'authorize';
+  return STEPS.includes(parts[0]) ? parts[0] : 'other';
+}
+
+export async function noteAuthTab(tabId, url) {
+  if (!url || url.startsWith(REDIRECT) || url.startsWith(FREE.redirect)) return;
+  const { pendingAuth: p } = await chrome.storage.session.get('pendingAuth');
+  if (!p || p.tabId !== tabId) return;
+  const step = authStep(url);
+  if (step) await chrome.storage.session.set({ authStep: { tabId, step } });
+}
+
+export async function authTabClosed(tabId) {
+  const { pendingAuth: p, authStep: s } = await chrome.storage.session.get(['pendingAuth', 'authStep']);
+  if (!p || p.tabId !== tabId) return;
+  await chrome.storage.session.remove(['pendingAuth', 'authStep']);
+  await setStatus({ state: 'closed', method: p.method || 'chatgpt' });
+  track('signin_fail', { method: p.method === 'free' ? 'free' : 'chatgpt', code: 'closed', step: s?.tabId === tabId ? s.step : 'other', secs: (Date.now() - p.startedAt) / 1000 });
 }
 
 // Step 2: the sign-in tab reached the redirect address. Called from tabs.onUpdated.
@@ -132,16 +191,25 @@ export async function maybeFinish(tabId, url) {
   if (!p) return false;
   const free = p.method === 'free';
   if (!url.startsWith(free ? FREE.redirect : REDIRECT)) return false;
-  await chrome.storage.session.remove('pendingAuth');
-  chrome.tabs.remove(tabId).catch(() => {});
+  await chrome.storage.session.remove(['pendingAuth', 'authStep']);
+  if (p.sameTab) {
+    await setStatus({ state: 'finishing', method: p.method });
+    chrome.tabs.update(tabId, { url: p.returnTo || chrome.runtime.getURL('signin.html') }).catch(() => {});
+  } else chrome.tabs.remove(tabId).catch(() => {});
   try {
     if (free) await finishFree(p, new URL(url).searchParams);
     else await finish(p, new URL(url).searchParams);
   } catch (e) {
     if (e.freePlan) {
-      // OpenAI refuses free accounts here; offer the free-account route.
-      await setStatus({ state: 'free_plan', message: e.message });
+      // OpenAI refuses free accounts here. If Chrome already allowed the
+      // free-account route (the sign-in button asks for both), go straight on to it.
       track('signin_fail', { method: 'chatgpt', code: 'not_eligible' });
+      const ep = await endpoints();
+      if (ep.dev || await chrome.permissions.contains({ origins: FREE_ORIGINS }).catch(() => false)) {
+        await startFreeSignIn({ fallback: true });
+        return true;
+      }
+      await setStatus({ state: 'free_plan', message: e.message });
       return true;
     }
     // A registration carried over from an earlier install may not work (say,
@@ -241,8 +309,10 @@ async function tokenRequest(ep, fields, path = '/api/accounts/oauth/token') {
   });
   const data = await r.json().catch(() => ({}));
   if (!r.ok) {
-    const e = new Error(data.error_description || data.error || `Token request failed (${r.status}).`);
-    e.code = data.error;
+    // OpenAI answers either { error: 'code', error_description } or { error: { message, code } }.
+    const err = data.error && typeof data.error === 'object' ? data.error : { code: data.error, message: data.error_description };
+    const e = new Error(err.message || (typeof err.code === 'string' && err.code) || `Token request failed (${r.status}).`);
+    e.code = err.code;
     e.status = r.status;
     throw e;
   }

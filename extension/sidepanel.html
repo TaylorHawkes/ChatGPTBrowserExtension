@@ -9,11 +9,9 @@
 </head>
 <body>
 <header class="top">
-  <img src="logo.png" alt="" class="logo">
-  <span class="title">ChatGPT</span>
-  <button id="newChat" class="icon" title="New chat" aria-label="New chat">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-  </button>
+  <!-- Chrome's side panel already shows the extension's icon and name above this. -->
+  <span class="title"></span>
+  <button id="newChat" class="new-chat" type="button" title="Clear this conversation and start fresh" hidden>New chat</button>
   <button id="settings" class="icon" title="Settings" aria-label="Settings">
     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
   </button>
@@ -48,7 +46,7 @@
   <div id="context" class="context"></div>
   <div id="quick" class="quick"></div>
   <form id="composer">
-    <textarea id="input" rows="1" placeholder="Ask anything, or tell ChatGPT what to do on this page…" aria-label="Message"></textarea>
+    <textarea id="input" rows="1" placeholder="Ask anything, or tell it what to do…" aria-label="Message"></textarea>
     <button id="send" type="submit" class="send" title="Send" aria-label="Send">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
     </button>

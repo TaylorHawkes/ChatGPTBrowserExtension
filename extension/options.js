@@ -1,18 +1,22 @@
 import { track, setOptIn } from './stats.js';
+import { planLabel } from './auth.js';
 
 const $ = id => document.getElementById(id);
-const DEFAULT_PROMPTS = [
-  { name: 'Summarize', prompt: 'Summarize this page in a few bullet points.' },
-  { name: 'Key points', prompt: 'What are the key points and takeaways of this page?' },
-  { name: 'Explain simply', prompt: 'Explain this page in simple terms, like I\'m new to the topic.' },
+// The sidebar used to come with these three buttons. Almost nobody used them,
+// so they're gone; settings saved back then still hold copies, which are skipped.
+const OLD_DEFAULTS = [
+  'Summarize|Summarize this page in a few bullet points.',
+  'Key points|What are the key points and takeaways of this page?',
+  'Explain simply|Explain this page in simple terms, like I\'m new to the topic.',
 ];
+const ownPrompts = list => (list || []).filter(p => p.prompt && !OLD_DEFAULTS.includes(`${p.name}|${p.prompt}`));
 
 let settings = {};
 
 async function load() {
   const s = await chrome.storage.sync.get(['settings']);
   settings = { contextMenu: true, fontSize: 'm', agentScreenshots: true, ...s.settings };
-  if (!settings.prompts) settings.prompts = DEFAULT_PROMPTS.map(p => ({ ...p }));
+  settings.prompts = ownPrompts(settings.prompts);
   $('agentScreenshots').checked = settings.agentScreenshots !== false;
   $('justDoIt').checked = settings.autonomy === 'jfdi';
   $('statsOptIn').checked = (await chrome.storage.local.get('statsOptIn')).statsOptIn === true;
@@ -52,7 +56,7 @@ async function renderAccount() {
   const { account } = await chrome.storage.local.get('account');
   $('acctIn').hidden = !account;
   $('acctOut').hidden = !!account;
-  if (account) $('email').textContent = (account.email || 'your account') + (account.method === 'free' ? ' (free plan)' : '');
+  if (account) $('email').textContent = (account.email || 'your account') + (account.method === 'free' ? ` (${planLabel(account)})` : '');
 }
 
 // ---- Saved prompts ----

@@ -1,0 +1,12 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Readwell – saved articles</title><link rel="stylesheet" href="s.css"></head><body><h1>Readwell</h1>
+<div id="out"><p>Sign in to see your saved articles.</p>
+<button class="primary" id="g" onclick="window.open('gsignin.html', 'gsignin', 'popup,width=480,height=620')">Sign in with Google</button>
+<p>or sign in with email</p>
+<form onsubmit="event.preventDefault()"><label for="em">Email</label><input id="em" type="email"><label for="pw">Password</label><input id="pw" type="password"><br><br><button>Sign in</button></form></div>
+<script>
+addEventListener('message', e => {
+  if (e.origin !== location.origin || e.data?.type !== 'signed-in') return;
+  localStorage.setItem('readwell_user', e.data.email);
+  document.getElementById('out').innerHTML = '<p>Signed in as ' + e.data.email + '</p><h2>Saved articles</h2><ol><li>The quiet revival of night trains</li><li>Why sourdough starters smell like nail polish</li><li>A field guide to city hawks</li></ol>';
+});
+</script></body></html>

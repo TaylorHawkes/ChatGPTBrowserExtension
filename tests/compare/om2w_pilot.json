@@ -1,0 +1,212 @@
+[
+ {
+  "task_id": "34ccd15a8ea8fd3895af83f5ccf62369",
+  "confirmed_task": "Find out what to do when I lose an item on a bus on us.megabus.",
+  "website": "https://us.megabus.com/",
+  "reference_length": 3,
+  "level": "easy"
+ },
+ {
+  "task_id": "20a460a8fe1971b84411c5b1e6ac4186",
+  "confirmed_task": "Show theatre events for Las Vegas and select one.",
+  "website": "https://www.stubhub.com/",
+  "reference_length": 3,
+  "level": "easy"
+ },
+ {
+  "task_id": "bb518416a786fdb9b9bbf0c78515595e",
+  "confirmed_task": "Browse the class schedule of graduate-level computer science courses.",
+  "website": "https://www.osu.edu/",
+  "reference_length": 4,
+  "level": "easy"
+ },
+ {
+  "task_id": "d7c955b47af68e01766fa86d0bee08a7",
+  "confirmed_task": "Add Elevate at Chicago, IL, to favorites and show a virtual tour.",
+  "website": "https://www.apartments.com/",
+  "reference_length": 4,
+  "level": "easy"
+ },
+ {
+  "task_id": "a6f0434ce6aff5f9b03681241b03ad82",
+  "confirmed_task": "Find the closing stock price for Tesla on March 17, 2023.",
+  "website": "https://finance.yahoo.com/",
+  "reference_length": 3,
+  "level": "easy"
+ },
+ {
+  "task_id": "a96fca87a17d792644e736d1d10d3cbe",
+  "confirmed_task": "View the pricing plan for 'Business'. Specifically, we have 100 users. We need a 1PB storage quota and a 50 TB transfer quota.",
+  "website": "https://mega.io/",
+  "reference_length": 5,
+  "level": "easy"
+ },
+ {
+  "task_id": "4091bdd3fa64a5b0d912bc08eaf9c824",
+  "confirmed_task": "Find the list of neighborhood maps for Brooklyn on new.mta.info.",
+  "website": "https://new.mta.info/",
+  "reference_length": 5,
+  "level": "easy"
+ },
+ {
+  "task_id": "e3ab665e01e7632ce33ac1aeca14aff6",
+  "confirmed_task": "Find the next available dates for Alley Creek Camp.",
+  "website": "https://www.recreation.gov/",
+  "reference_length": 3,
+  "level": "easy"
+ },
+ {
+  "task_id": "5c00e9561eae94789443f405525a5869",
+  "confirmed_task": "Find the recommended dosage for Vivitrol.",
+  "website": "https://www.healthline.com/",
+  "reference_length": 5,
+  "level": "easy"
+ },
+ {
+  "task_id": "bf3b311cc8dce16d3de844f4b5875dfd",
+  "confirmed_task": "Compare Apple watches and  learn more about the ultra version on apple.",
+  "website": "https://www.apple.com/",
+  "reference_length": 4,
+  "level": "easy"
+ },
+ {
+  "task_id": "d730f4ff450da1bd60a836163736ef6a_110325",
+  "confirmed_task": "Find the Adidas TERREX men's hiking shoe with the highest percentage discount, priced between $100.00 and $199.99, with a rating of 4 stars or higher.",
+  "website": "https://www.backcountry.com/",
+  "reference_length": 11,
+  "level": "medium"
+ },
+ {
+  "task_id": "0a0fa834ce41b5297c6474293383759d_110325",
+  "confirmed_task": "What are the onboard activities of the cheapest cruise, departing from Los Angeles that lasts at least 8 days?",
+  "website": "https://www.carnival.com/",
+  "reference_length": 8,
+  "level": "medium"
+ },
+ {
+  "task_id": "e4e19e04286f644d747d8c5a79d17fac",
+  "confirmed_task": "Find the Drug Interaction Report for Viagra and alcohol.",
+  "website": "https://www.drugs.com/",
+  "reference_length": 6,
+  "level": "medium"
+ },
+ {
+  "task_id": "d392e154c1c6ffbb26e2331c3afafc67",
+  "confirmed_task": "Add a $100 Best Buy gift card for a birthday to my cart.",
+  "website": "https://www.bestbuy.com/",
+  "reference_length": 6,
+  "level": "medium"
+ },
+ {
+  "task_id": "fa9adb815b85d259f943d81874a052e5",
+  "confirmed_task": "Browse a user homepage that reposted the top song from the Top 50 Rock chart.",
+  "website": "https://soundcloud.com/",
+  "reference_length": 6,
+  "level": "medium"
+ },
+ {
+  "task_id": "0e42c3a73f2aece1f854e0ba55b7c8b0",
+  "confirmed_task": "Find a gas station in Manhattan, NY with a rating above 4.0, and sort the user reviews by the lowest rating.",
+  "website": "https://www.google.com/maps/",
+  "reference_length": 7,
+  "level": "medium"
+ },
+ {
+  "task_id": "be9e7dca1222714571ef3d7d59d2a41c",
+  "confirmed_task": "Find out the cold and flu forecast and today's air quality in Champaign, IL.",
+  "website": "https://weather.com/",
+  "reference_length": 6,
+  "level": "medium"
+ },
+ {
+  "task_id": "4e801ba102dfaf22c7cf7a126b107609",
+  "confirmed_task": "Find Linux platform software developers in 10080 who master the Python language and Java language with web interface project type.",
+  "website": "https://www.thumbtack.com/",
+  "reference_length": 8,
+  "level": "medium"
+ },
+ {
+  "task_id": "84f806c7fc15576673915f195efa72df",
+  "confirmed_task": "Find a nationwide nearest animal shelter for birds around zip 10012.",
+  "website": "https://www.adoptapet.com/",
+  "reference_length": 8,
+  "level": "medium"
+ },
+ {
+  "task_id": "046138801a05ddf56ad94e8672942496_070826",
+  "confirmed_task": "Find discussions of the community and open the one with the most replies of all time on Flightaware.",
+  "website": "https://www.flightaware.com/",
+  "reference_length": 6,
+  "level": "medium"
+ },
+ {
+  "task_id": "59912927c1fddee6ded8a49986896bc2_070826",
+  "confirmed_task": "Look for the most useful reviews of the highest-rated anti-reflective TVs with screen sizes from 55in to 64in.",
+  "website": "https://www.samsung.com/",
+  "reference_length": 14,
+  "level": "hard"
+ },
+ {
+  "task_id": "b2f4fde2fce122a93c7b578086cb0585",
+  "confirmed_task": "Find the cheapest hotel + flight + car package from New York to San Francisco, departing tomorrow and returning on the fourth day from departure, for two adults and a six-year-old child. The package should be one room with free breakfast and spa access.",
+  "website": "https://www.booking.com/",
+  "reference_length": 19,
+  "level": "hard"
+ },
+ {
+  "task_id": "bfa2de159be6978acf2702be31a2eeeb",
+  "confirmed_task": "Show me the options for a roundtrip leaving from Las Vegas on flexible dates on the interactive map on united.",
+  "website": "https://www.united.com/",
+  "reference_length": 12,
+  "level": "hard"
+ },
+ {
+  "task_id": "3443e9c3151fef19a3c3a45eb2c13640_070826",
+  "confirmed_task": "Search for the ovulation calculator and enter the first day of the previous month as the first date of the period and calculate the date of ovulation and pregnancy test day.",
+  "website": "https://www.webmd.com/",
+  "reference_length": 12,
+  "level": "hard"
+ },
+ {
+  "task_id": "987bad7c6d4726d64232a8a1c3386888",
+  "confirmed_task": "Find the seller info and seller's notes about the best match used car model 2011 BMW 135 with a max price of $30000 within 50miles of 60606",
+  "website": "https://www.cars.com/",
+  "reference_length": 11,
+  "level": "hard"
+ },
+ {
+  "task_id": "1b867afecf072cb877ebfa4069263746",
+  "confirmed_task": "Display the figure comparing unemployment trends among women in Illinois and Michigan.",
+  "website": "https://www.americashealthrankings.org/",
+  "reference_length": 15,
+  "level": "hard"
+ },
+ {
+  "task_id": "d8e2a81fa621ce4737e5ea85671b630e_110325",
+  "confirmed_task": "Search for Junior Level, in-person, full-time jobs within 10 miles of ZIP code 14810.",
+  "website": "https://ziprecruiter.com/",
+  "reference_length": 12,
+  "level": "hard"
+ },
+ {
+  "task_id": "c801d1c951f59297f526bab84fa86c6e",
+  "confirmed_task": "Browse the latest negative reviews from players with over 100 hours of playtime for the game that won the 2023 VR Game of the Year Award.",
+  "website": "https://store.steampowered.com/",
+  "reference_length": 11,
+  "level": "hard"
+ },
+ {
+  "task_id": "199be0b54a436daee74247971fc684ee_070826",
+  "confirmed_task": "My name is Mike. I would like to send Christene (christenson@gmail.com) a Dillard\u2019s $100 eGift Card for her birthday. The delivery date should be set for next Monday. Please include the message: \u201cHappy Birthday, wishing you many more years to come.\u201d Add it on my cart.",
+  "website": "https://www.dillards.com/",
+  "reference_length": 20,
+  "level": "hard"
+ },
+ {
+  "task_id": "9af05e392cf3f5a8ff17aa764ba5bda6",
+  "confirmed_task": "Get a quote from C and above-rated solar energy equipment company within 10 miles of Miami, Florida.",
+  "website": "https://www.bbb.org/",
+  "reference_length": 16,
+  "level": "hard"
+ }
+]

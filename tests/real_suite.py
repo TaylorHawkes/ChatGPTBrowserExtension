@@ -272,7 +272,7 @@ def start(pw):
         # The regular Google Chrome users have. It no longer accepts
         # --load-extension, so load the unpacked build over DevTools instead.
         R.ctx = pw.chromium.launch_persistent_context(PROFILE, channel='chrome', headless=False, viewport={'width': 1280, 'height': 900},
-                                                      args=['--enable-unsafe-extension-debugging', '--no-first-run', '--disable-blink-features=AutomationControlled'],
+                                                      args=['--enable-unsafe-extension-debugging', '--no-first-run', '--disable-blink-features=AutomationControlled'] + ([f"--remote-debugging-port={os.environ['CBE_CDP_PORT']}"] if os.environ.get('CBE_CDP_PORT') else []),
                                                       ignore_default_args=['--disable-extensions', '--enable-automation'])
         want_id = R.ctx.browser.new_browser_cdp_session().send('Extensions.loadUnpacked', {'path': ext}).get('id')
     else:

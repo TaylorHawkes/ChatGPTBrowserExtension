@@ -3,3 +3,4 @@ __pycache__/
 *.pyc
 *.zip
 .DS_Store
+tests/compare/results/

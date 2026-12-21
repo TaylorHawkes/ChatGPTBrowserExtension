@@ -1,7 +1,7 @@
 // Calls OpenAI's Responses API from the user's browser, with either their
 // ChatGPT sign-in (billed to their plan) or an API key they pasted themselves.
 
-import { endpoints, accessToken, getAccount } from './auth.js';
+import { endpoints, accessToken, getAccount, isFreePlan } from './auth.js';
 
 export class LlmError extends Error {
   constructor(code, message) { super(message); this.code = code; }
@@ -11,7 +11,7 @@ async function credentials() {
   const account = await getAccount();
   if (account) {
     const token = await accessToken();
-    if (token) return { kind: 'chatgpt', token, free: account.method === 'free', accountId: account.accountId };
+    if (token) return { kind: 'chatgpt', token, free: account.method === 'free', freePlan: isFreePlan(account), accountId: account.accountId };
   }
   const { apiKey } = await chrome.storage.local.get('apiKey');
   if (apiKey) return { kind: 'apikey', token: apiKey };
@@ -24,7 +24,8 @@ async function hasApiAccess(ep, cred) {
 }
 
 const SESSION = crypto.randomUUID();
-const BUSY_WAIT = [1500, 4000, 8000];
+// Waits between retries while OpenAI is overloaded (about a minute in all).
+const BUSY_WAIT = [1500, 4000, 8000, 15000, 25000];
 const pause = (ms, signal) => new Promise((res, rej) => {
   const t = setTimeout(res, ms);
   signal?.addEventListener('abort', () => { clearTimeout(t); rej(new DOMException('stopped', 'AbortError')); }, { once: true });
@@ -85,7 +86,10 @@ export async function pickModel(kind) {
   if (account?.method === 'free') {
     // Free accounts get a monthly allowance. The "luna" models are fast and
     // use far less of it than the larger ones, so use them for everything.
+    // Paid plans signed in the same way get the everyday "sol" model for answers.
     const luna = ids.filter(id => /luna/i.test(id)).sort((a, b) => ver(b) - ver(a));
+    const sol = ids.filter(id => /sol/i.test(id)).sort((a, b) => ver(b) - ver(a));
+    if (!isFreePlan(account) && kind !== 'fast' && sol.length) return sol[0];
     return luna[0] || ids[0] || 'gpt-6-luna';
   }
   if (!ids.length) return 'gpt-6.2-sol';
@@ -105,19 +109,24 @@ export async function pickModel(kind) {
 const LIMIT_MSG = "You've reached your ChatGPT plan's usage limit for apps like this one. It's separate from chatgpt.com, which still works, and resets within a few hours. To keep going now, you can add an OpenAI API key in Settings.";
 
 // Free accounts have a monthly allowance; say when it comes back.
-function freeLimitMsg(err = {}) {
+function freeLimitMsg(err = {}, freePlan = true) {
   const at = err.resets_at ? err.resets_at * 1000 : err.resets_in_seconds ? Date.now() + err.resets_in_seconds * 1000 : 0;
+  if (!freePlan) {
+    // A paid plan signed in through OpenAI's sign-in for apps: its limits reset within hours or days.
+    const when = at ? ` It resets ${at - Date.now() < 864e5 ? 'at ' + new Date(at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : 'on ' + new Date(at).toLocaleDateString(undefined, { month: 'long', day: 'numeric' })}.` : ' It resets soon.';
+    return `You've reached your ChatGPT plan's usage limit for apps like this one.${when} chatgpt.com still works meanwhile, or you can add an OpenAI API key in Settings.`;
+  }
   const when = at ? ` It comes back on ${new Date(at).toLocaleDateString(undefined, { month: 'long', day: 'numeric' })}.` : '';
   return `You've used this month's free ChatGPT allowance for apps.${when} ChatGPT Plus gives you much more, or you can add an OpenAI API key in Settings.`;
 }
 
-async function apiError(r, free = false) {
+async function apiError(r, free = false, freePlan = true) {
   let body = {};
   try { body = await r.json(); } catch {}
   const code = body.error?.code || body.error?.type || body.code || '';
   const msg = body.error?.message || body.message || body.detail || '';
   if (free && (r.status === 429 || /usage_limit/.test(code) || /usage limit/i.test(msg)))
-    return new LlmError('rate_limit', freeLimitMsg(body.error));
+    return new LlmError('rate_limit', freeLimitMsg(body.error, freePlan));
   if (code === 'subscription_sharing_user_not_eligible')
     return new LlmError('not_eligible', 'Your ChatGPT plan can\'t be used in other apps yet. ChatGPT Plus or Pro is required.');
   if (/usage limit/i.test(msg) || /usage_limit|rate_limit/.test(code))
@@ -132,7 +141,7 @@ async function apiError(r, free = false) {
 }
 
 // Stream a response. Yields text deltas. `input` is a Responses API input array.
-export async function* streamResponse({ instructions, input, kind = 'smart', webSearch = false, signal }) {
+export async function* streamResponse({ instructions, input, kind = 'smart', webSearch = false, signal, onBusy }) {
   const ep = await endpoints();
   let cred = await credentials();
   if (!(await hasApiAccess(ep, cred))) throw new LlmError('no_permission', 'Allow the extension to reach OpenAI to continue.');
@@ -141,13 +150,19 @@ export async function* streamResponse({ instructions, input, kind = 'smart', web
   let retriedAuth = false, busyTries = 0;
 
   for (let attempt = 0; attempt < 6; attempt++) {
+    const rt = route(ep, cred);
     const body = { model, instructions, input, stream: true, store: false };
+    // Newer API models put top-level instructions after the input, where they are never
+    // cached. As the first (developer) message they are cached and reused between steps.
+    if (!rt.free && instructions) {
+      delete body.instructions;
+      body.input = [{ role: 'developer', content: [{ type: 'input_text', text: instructions }] }, ...input];
+    }
     if (opts.reasoning) body.reasoning = { effort: 'low' };
     // Route repeat calls with the same instructions to the same prompt cache.
     if (opts.cacheKey) body.prompt_cache_key = `cbe-${kind}`;
     if (opts.webSearch) body.tools = [{ type: 'web_search' }];
     const t0 = Date.now();
-    const rt = route(ep, cred);
     const r = await fetch(`${rt.base}/responses`, {
       method: 'POST',
       headers: { ...rt.headers, 'content-type': 'application/json', accept: 'text/event-stream' },
@@ -157,10 +172,10 @@ export async function* streamResponse({ instructions, input, kind = 'smart', web
     if (!r.ok) {
       // OpenAI is briefly overloaded or hiccuped: wait a moment and try again
       // instead of showing the user an error.
-      if ((r.status >= 500 || /overloaded/i.test(await r.clone().text().catch(() => ''))) && busyTries < 3) {
-        await pause(BUSY_WAIT[busyTries++], signal); attempt--; continue;
+      if ((r.status >= 500 || /overloaded/i.test(await r.clone().text().catch(() => ''))) && busyTries < BUSY_WAIT.length) {
+        onBusy?.(); await pause(BUSY_WAIT[busyTries++], signal); attempt--; continue;
       }
-      const err = await apiError(r, cred.free);
+      const err = await apiError(r, cred.free, cred.freePlan);
       // A ChatGPT-plan token that OpenAI has invalidated early comes back as a
       // bare "400 Bad Request" rather than 401. Refresh once and retry.
       const staleToken = err.status === 400 && /^bad request$/i.test((err.raw || '').trim());
@@ -177,11 +192,11 @@ export async function* streamResponse({ instructions, input, kind = 'smart', web
     }
     let sent = false;
     try {
-      for await (const d of readSse(r.body, cred.free)) { sent = true; yield d; }
+      for await (const d of readSse(r.body, cred.free, cred.freePlan)) { sent = true; yield d; }
     } catch (e) {
       // Overloaded before any text arrived: retry quietly.
-      if (!sent && e.code === 'failed' && /overloaded|server_error|try again later|temporarily/i.test(e.message) && busyTries < 3) {
-        await pause(BUSY_WAIT[busyTries++], signal); attempt--; continue;
+      if (!sent && e.code === 'failed' && /overloaded|server_error|try again later|temporarily/i.test(e.message) && busyTries < BUSY_WAIT.length) {
+        onBusy?.(); await pause(BUSY_WAIT[busyTries++], signal); attempt--; continue;
       }
       throw e;
     } finally { usage.modelMs += Date.now() - t0; }
@@ -190,7 +205,7 @@ export async function* streamResponse({ instructions, input, kind = 'smart', web
   throw new LlmError('failed', 'Something went wrong. Please try again.');
 }
 
-async function* readSse(stream, free = false) {
+async function* readSse(stream, free = false, freePlan = true) {
   const reader = stream.getReader();
   const dec = new TextDecoder();
   let buf = '';
@@ -212,7 +227,7 @@ async function* readSse(stream, free = false) {
       else if (ev.type === 'response.completed') { done = true; recordUsage(ev.response?.usage); }
       else if (ev.type === 'response.failed' || ev.type === 'error') {
         const m = ev.response?.error?.message || ev.error?.message || ev.message || 'The answer failed. Please try again.';
-        if (/usage limit|usage_limit/i.test(m)) throw new LlmError('rate_limit', free ? freeLimitMsg(ev.response?.error || ev.error) : LIMIT_MSG);
+        if (/usage limit|usage_limit/i.test(m)) throw new LlmError('rate_limit', free ? freeLimitMsg(ev.response?.error || ev.error, freePlan) : LIMIT_MSG);
         throw new LlmError('failed', m);
       }
     }

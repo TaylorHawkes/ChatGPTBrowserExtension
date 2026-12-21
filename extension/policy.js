@@ -20,8 +20,9 @@ export const DELETE_RE = /\b(delete|remove|erase|discard|trash|clear all|empty (
 
 // [what the button says, what the user's request must say for it to count as asked for]
 const FAMILIES = [
-  [/\b(save|apply|update|done)\b/i, /\b(save|apply|update|change|set|switch|turn (on|off)|enable|disable|edit|rename)\b/i],
-  [/\b(submit|send|confirm|continue|next|finish|complete|request|apply|go)\b/i, /\b(submit|send|order|buy|purchase|apply|register|sign (me )?up|book|reserve|request|confirm|complete|finish|file|enroll|rsvp|enter me)\b/i],
+  // Unsubscribe pages usually end with "Update preferences" or "Save".
+  [/\b(save|apply|update|done)\b/i, /\b(save|apply|update|change|set|switch|turn (on|off)|enable|disable|edit|rename|unsubscribe|opt[- ]?out)\b/i],
+  [/\b(submit|send|confirm|continue|next|finish|complete|request|apply|go)\b/i, /\b(submit|send|order|buy|purchase|apply|register|sign (me )?up|book|reserve|request|confirm|complete|finish|file|enroll|rsvp|enter me|unsubscribe|opt[- ]?out)\b/i],
   [/\b(book|reserve|reservation|schedule)\b/i, /\b(book|reserve|reservation|table for|appointment|schedule)\b/i],
   [/\b(sign ?up|register|create (an |my |your )?(account|membership|profile)|join|enroll|get started)\b/i, /\b(sign (me )?up|register|join|enroll|create (an |a |my )?(account|membership|profile)|membership)\b/i],
   [/\b(unsubscribe|opt[- ]?out)\b/i, /\b(unsubscribe|opt[- ]?out|stop (getting|receiving|sending)|no more)\b/i],
@@ -40,6 +41,10 @@ export function requested(task, label, action) {
   const typed = action && action.type === 'type' ? String(action.text || '').trim() : '';
   // Typing exactly what the user dictated ("add 'Pay rent' to my todos").
   if (typed.length >= 2 && task.toLowerCase().indexOf(typed.toLowerCase()) >= 0) return true;
+  // The user named this control ("turn on dark mode" → the "Dark mode" switch).
+  const words = label.toLowerCase().match(/[a-z0-9]+/g) || [];
+  const have = new Set(task.toLowerCase().match(/[a-z0-9]+/g) || []);
+  if (words.length && words.length <= 4 && words.some(w => w.length > 2) && words.every(w => have.has(w))) return true;
   return FAMILIES.some(f => f[0].test(label) && f[1].test(task));
 }
 

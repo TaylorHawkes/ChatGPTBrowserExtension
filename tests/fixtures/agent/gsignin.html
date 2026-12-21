@@ -1,0 +1,8 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Sign in – Google Accounts</title><link rel="stylesheet" href="s.css"></head><body>
+<div id="step1"><h1>Choose an account</h1><p>to continue to Readwell</p>
+<ul><li><button id="acct" onclick="step2()">Sam Rivera — sam.rivera.test@gmail.com</button></li><li><button onclick="alert('Use another account')">Use another account</button></li></ul></div>
+<div id="step2" hidden><h1>Sign in to Readwell</h1><p>Google will share your name, email address and profile picture with Readwell.</p><button onclick="window.close()">Cancel</button> <button class="primary" id="cont" onclick="done()">Continue</button></div>
+<script>
+function step2() { document.getElementById('step1').hidden = true; document.getElementById('step2').hidden = false; }
+function done() { opener.postMessage({ type: 'signed-in', email: 'sam.rivera.test@gmail.com' }, location.origin); window.close(); }
+</script></body></html>

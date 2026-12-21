@@ -72,9 +72,11 @@ def wait_answer(panel, before=0, timeout=15000):
 
 
 def sign_in():
+    # The older plan sign-in (paid plans only). The sign-in page no longer offers it, but people who
+    # connected that way stay connected, so most tests still run on it. The page's own button is tested below.
     p = T.ctx.new_page()
     p.goto(T.url('signin.html'))
-    p.click('#go')
+    p.evaluate("() => chrome.runtime.sendMessage({type: 'start-signin', method: 'chatgpt'})")
     p.wait_for_selector('#done:not([hidden])', timeout=15000)
     p.close()
 
@@ -83,8 +85,8 @@ def sign_in():
 
 @test
 def install_opens_welcome():
-    # Install opens our website's welcome page, which hands the same tab to the extension's sign-in page
-    # well before the 8 s fallback would. (Read each tab's real address: Playwright's page.url can lag
+    # Install opens our website's welcome page (that's where installs are counted), which hands the same tab
+    # to our site's /connect/ page, where the extension's sign-in card is embedded, well before the 8 s fallback would. (Read each tab's real address: Playwright's page.url can lag
     # behind a navigation into an extension page.)
     def hrefs():
         out = []
@@ -93,10 +95,11 @@ def install_opens_welcome():
             except Exception: out.append(p.url)
         return out
     t0 = time.time()
-    while time.time() - t0 < 6 and not any('signin.html?welcome=1' in u for u in hrefs()):
+    want = 'chatgptbrowserextension.com/connect/?x='
+    while time.time() - t0 < 6 and not any(want in u for u in hrefs()):
         time.sleep(0.2)
     urls = hrefs()
-    assert any('signin.html?welcome=1' in u for u in urls), urls
+    assert any(want in u for u in urls), urls
     assert time.time() - T.launched < 7.5, f'handoff took {time.time() - T.launched:.1f}s'
     assert not any('chatgptbrowserextension.com/welcome' in u for u in urls), urls   # same tab, not an extra one
 
@@ -154,11 +157,39 @@ def live_question_uses_web_search():
 
 
 @test
-def sidebar_summarize_reads_page():
+def own_saved_prompts_show_old_default_buttons_dont():
+    # Settings saved before the default buttons went away still hold them: they stay hidden,
+    # while a prompt the person wrote themselves shows as a button and works.
+    T.sweval("""() => chrome.storage.sync.get('settings').then(({settings}) => chrome.storage.sync.set({settings: {...settings, prompts: [
+      {name: 'Summarize', prompt: 'Summarize this page in a few bullet points.'},
+      {name: 'Key points', prompt: 'What are the key points and takeaways of this page?'},
+      {name: 'Tweet it', prompt: 'Write a tweet about this page.'}]}}))""")
     page, panel, tid = T.panel_for(PAGES + '/article.html')
-    assert 'The Quiet Comeback of the Honeybee' in panel.inner_text('#context')
-    panel.click('.qp >> text=Summarize')
-    wait_answer(panel)
+    names = [b.inner_text() for b in panel.locator('.qp').all()]
+    assert names == ['Tweet it'], names
+    n = panel.evaluate(DONE_JS)
+    panel.click('.qp >> text=Tweet it')
+    wait_answer(panel, n)
+    assert 'Write a tweet about this page.' in panel.inner_text('#log')
+    o = T.ctx.new_page()
+    o.goto(T.url('options.html'))
+    o.wait_for_selector('#prompts')
+    vals = o.evaluate("() => [...document.querySelectorAll('#prompts input')].map(i => i.value)")
+    assert vals == ['Tweet it'], vals
+    o.close(); page.close(); panel.close()
+    T.sweval("() => chrome.storage.sync.get('settings').then(({settings}) => chrome.storage.sync.set({settings: {...settings, prompts: []}}))")
+
+
+@test
+def sidebar_summarize_reads_page():
+    ensure_signed_in()
+    T.sweval("() => chrome.storage.local.set({welcomed: true, statsOptIn: false})")
+    page, panel, tid = T.panel_for(PAGES + '/article.html')
+    # No ready-made buttons any more (Summarize / Key points / Explain simply): just the box.
+    assert panel.locator('.qp').count() == 0 and not panel.is_visible('#quick')
+    assert not panel.is_visible('#newChat')   # nothing to clear yet
+    ask(panel, 'Summarize this page in a few bullet points.')
+    assert panel.is_visible('#newChat') and panel.inner_text('#newChat') == 'New chat'
     out = panel.inner_text('#log')
     assert 'Pages seen: The Quiet Comeback of the Honeybee' in out, out
     body = T.last_body()
@@ -187,31 +218,22 @@ def sidebar_new_chat_clears():
 
 
 @test
-def sidebar_page_toggle_off():
-    page, panel, tid = T.article
-    panel.click('#context .chip >> nth=0')
-    ask(panel, 'hello without page')
-    assert 'Pages seen: none' in panel.inner_text('#log')
-    panel.click('#context .chip >> nth=0')
-
-
-@test
-def sidebar_multi_tab():
+def sidebar_knows_other_tabs_and_reads_one_when_asked():
+    # No chips: the sidebar reads the page you're on and gets a short list of your other tabs
+    # (number, title, address). When you clearly mean another tab, ChatGPT asks for it and gets its full text.
     page, panel, tid = T.article
     other = T.ctx.new_page()
     other.goto(PAGES + '/table.html')
     panel.bring_to_front()
-    panel.click('#context .chip >> text=Add tabs')
-    panel.wait_for_selector('.picker')
-    panel.click('.picker label >> text=Largest cities')
-    panel.click('.picker >> text=Done')
-    assert 'Largest cities' in panel.inner_text('#context')
-    ask(panel, 'compare these pages')
-    out = panel.inner_text('#log')
+    assert not panel.is_visible('#context') and panel.locator('.chip').count() == 0
+    ask(panel, 'what is this about')
+    instr = T.last_body()['instructions']
+    assert "# The user's other open tabs" in instr and 'Largest cities' in instr and 'table.html' in instr, instr[-800:]
+    assert 'Delhi' not in instr   # just the title and address, not the other tab's text
+    ask(panel, 'MOCK_READ largest cities in my other tab?')
+    out = panel.inner_text('.msg.assistant >> nth=-1')
     assert 'The Quiet Comeback of the Honeybee, Largest cities' in out, out
     other.close()
-    panel.wait_for_function("() => !document.getElementById('context').innerText.includes('Largest cities')")
-
 
 @test
 def sidebar_selection_included():
@@ -346,14 +368,19 @@ def pending_prompt_from_context_menu():
 
 
 @test
-def restricted_page_note():
+def restricted_page_just_answers():
+    # Chrome's own pages can't be read: it just answers, with no "can't read this page" note on every message.
+    ensure_signed_in()
     page = T.ctx.new_page()
     page.goto('chrome://version')
     tid = T.tab_id('chrome://version')
     panel = T.ctx.new_page()
     panel.goto(T.url(f'sidepanel.html?tab={tid}'))
-    ask(panel, 'what is this')
-    assert "can't read this page" in panel.inner_text('#log')
+    ask(panel, 'how are you today?')
+    out = panel.inner_text('#log')
+    assert "can't read" not in out and 'off-limits' not in out and 'Mock reply to: how are you today?' in out, out
+    assert 'Pages seen: none' in out
+    page.close(); panel.close()
 
 
 @test
@@ -427,8 +454,10 @@ def sign_in_denied_shows_error():
     p = T.ctx.new_page()
     p.goto(T.url('signin.html'))
     p.click('#go')
+    p.wait_for_url('**/signin.html', timeout=15000)
     p.wait_for_selector('#error:not([hidden])', timeout=10000)
     assert 'cancelled' in p.inner_text('#error')
+    assert len([x for x in T.ctx.pages if 'signin.html' in x.url]) >= 1
     mock('/__reset', {})
     sign_in()
 
@@ -476,14 +505,16 @@ def ask_prefix_never_routes():
 
 
 @test
-def answer_instead_link():
-    page, panel, tid = T.panel_for(PAGES + '/agent/feed.html?instead')
-    panel.fill('#input', 'MOCK_DO MOCK_FOREVER scroll forever')
+def no_answer_instead_link():
+    """Stop is the one way out of a running task; no "Just answer instead" link."""
+    page, panel, tid = T.panel_for(PAGES + '/agent/feed.html?nostop')
+    panel.fill('#input', '/do MOCK_FOREVER keep scrolling')
     panel.press('#input', 'Enter')
-    panel.wait_for_function("() => document.querySelectorAll('.task-steps li.ok').length >= 1", timeout=20000)
-    panel.click('.answer-instead')
-    panel.wait_for_function("() => document.querySelector('#log').innerText.includes('Mock reply to: MOCK_DO MOCK_FOREVER scroll forever')", timeout=20000)
-    assert panel.locator('.msg.task').count() == 0
+    panel.locator('.msg.task .task-live').last.wait_for(timeout=10000)
+    assert 'answer instead' not in panel.locator('.msg.task').last.inner_text().lower()
+    assert panel.is_visible('#stop')
+    panel.click('#stop')
+    page.close(); panel.close()
 
 
 # ---------------------------------------------------------------- Do it mode
@@ -517,7 +548,7 @@ def run_task(panel, task, policy='allow', answers=(), timeout=60):
         time.sleep(0.3)
     else:
         raise AssertionError('task timed out: ' + card.inner_text())
-    return {'status': card.locator('.task-status').inner_text(), 'final': card.locator('.body').inner_text(),
+    return {'status': card.locator('.task-status').inner_text(), 'final': card.locator(':scope > .body').inner_text(),
             'steps': card.locator('.task-steps li').all_inner_texts(), 'gates': gates, 'asks': asks}
 
 
@@ -563,6 +594,25 @@ def agent_asks_user():
 
 
 @test
+def agent_questions_never_get_answer_buttons():
+    """Questions are answered by typing, even when ChatGPT suggests options."""
+    page, panel, tid = T.agent_panel
+    panel.fill('#input', '/do MOCK_CHOICES order a pizza')
+    panel.press('#input', 'Enter')
+    card = panel.locator('.msg.task').last
+    card.locator('.ask').first.wait_for(timeout=20000)
+    assert not card.locator('.ask button').count(), 'answer buttons shown'
+    panel.fill('#input', 'Medium')
+    panel.press('#input', 'Enter')
+    panel.wait_for_function("() => [...document.querySelectorAll('.msg.task .ask')].some(a => a.innerText.includes('ZIP'))", timeout=20000)
+    ask_box = card.locator('.ask', has_text='ZIP')
+    assert not ask_box.locator('button').count(), ask_box.inner_html()
+    panel.fill('#input', '33602')
+    panel.press('#input', 'Enter')
+    panel.wait_for_function("() => [...document.querySelectorAll('.msg.task')].some(m => m.innerText.includes('Got Medium near 33602'))", timeout=20000)
+
+
+@test
 def agent_human_check_handoff():
     # A "verify you're human" page: the agent hands it to the user, then the
     # user does the check and presses "Done, continue".
@@ -577,7 +627,7 @@ def agent_human_check_handoff():
     t0 = time.time()
     while card.locator('.task-status').inner_text() != 'Finished' and time.time() - t0 < 20:
         time.sleep(0.3)
-    assert 'Trail Boot' in card.locator('.body').inner_text(), card.inner_text()
+    assert 'Trail Boot' in card.locator(':scope > .body').inner_text(), card.inner_text()
     assert page.evaluate("localStorage.getItem('robotTouchedBy')") == 'human'
     assert not card.locator('.ask .continue').count()
 
@@ -630,21 +680,23 @@ def agent_yes_in_chat_approves_final_step():
 
 
 @test
-def agent_yes_no_buttons_for_permission_questions():
-    """A yes/no permission question gets Yes / No buttons; Yes approves that one step, No doesn't."""
-    for choice, expect in (('Yes', 'yes'), ('No', None)):
+def agent_questions_are_answered_by_typing():
+    """No answer buttons: a yes typed in chat approves that one step; a typed no doesn't."""
+    for answer, expect in (('yes', 'yes'), ('no thanks', None)):
         reset_fixture_state()
-        page, panel, tid = T.panel_for(PAGES + f'/agent/settings.html?yn{choice}')
+        page, panel, tid = T.panel_for(PAGES + f'/agent/settings.html?typed{expect}')
         panel.fill('#input', '/do MOCK_CONFIRMDELETE delete my account')
         panel.press('#input', 'Enter')
         card = panel.locator('.msg.task').last
-        card.locator('.ask .yesno button', has_text=choice).click(timeout=20000)
+        card.locator('.ask').wait_for(timeout=20000)
+        assert not card.locator('.ask button').count(), 'answer buttons shown'
+        panel.fill('#input', answer)
+        panel.press('#input', 'Enter')
         t0 = time.time()
         while card.locator('.task-status').inner_text() not in ('Finished', 'Stopped', 'Ended') and time.time() - t0 < 30:
             time.sleep(0.3)
-        assert fixture_state('deleted') == expect, (choice, fixture_state('deleted'))
+        assert fixture_state('deleted') == expect, (answer, fixture_state('deleted'))
         assert not card.locator('.approve').count()
-        assert not card.locator('.yesno').count(), 'buttons stay after answering'
         page.close(); panel.close()
 
 
@@ -700,6 +752,18 @@ def approvals_always_ask_before_account_delete_pay_and_send():
     assert card.locator('.approve .jfdi').count() == 1
     card.locator('.approve button', has_text='Stop').click()
     assert fixture_state('sent') is None
+    page.close(); panel.close()
+
+
+@test
+def approvals_never_for_search_buttons():
+    """A site's Search button inside a POST form is just a search: no card, even when not asked for in so many words."""
+    ensure_signed_in()
+    set_autonomy('smart')
+    reset_fixture_state()
+    page, panel, tid = T.panel_for(PAGES + '/agent/hotelsearch.html')
+    r = run_task(panel, 'MOCK_CLICK_SR hotels in Dubai with a pool', policy='stop')
+    assert r['gates'] == [] and fixture_state('searched') == 'Dubai', (r, fixture_state('searched'))
     page.close(); panel.close()
 
 
@@ -778,6 +842,17 @@ def agent_navigate():
 
 
 @test
+def links_that_open_a_new_tab_load_in_the_working_tab():
+    page, panel, tid = T.panel_for(PAGES + '/agent/links.html?newtab')
+    before = T.sweval("() => chrome.tabs.query({}).then(t => t.length)")
+    r = run_task(panel, 'MOCK_CLICK_PR show me pricing')
+    page.wait_for_url('**/pricing.html', timeout=5000)
+    after = T.sweval("() => chrome.tabs.query({}).then(t => t.length)")
+    assert after == before, (r, before, after)
+    page.close(); panel.close()
+
+
+@test
 def agent_never_types_passwords():
     page, panel, tid = T.panel_for(PAGES + '/agent/account.html')
     r = run_task(panel, 'MOCK_PASSWORD log me in')
@@ -847,8 +922,9 @@ def usage_counts_are_opt_in_and_content_free():
     queued = T.sweval("() => chrome.storage.local.get('statsQueue').then(s => s.statsQueue || [])")
     assert not sent, sent
     assert any(e['e'] == 'ask' for e in queued) and any(e['e'] == 'answer' for e in queued), queued
-    assert panel.is_visible('#statsAsk'), 'opt-in question not shown'
-    panel.click('#statsYes')
+    assert not panel.is_visible('#statsAsk'), 'counts question is switched off (Taylor) but showed'
+    # Opting in from Settings sends the queued counts.
+    panel.evaluate("() => import('./stats.js').then(m => m.setOptIn(true))")
     panel.wait_for_timeout(800)
     ask(panel, 'And who is quoted?')
     panel.wait_for_timeout(800)
@@ -885,35 +961,34 @@ def signout():
 
 
 @test
-def free_plan_official_signin_offers_free_route():
-    # OpenAI refuses free accounts at the code exchange: explain and offer the free route, no raw error.
+def one_button_signs_in_free_account_in_the_same_tab():
+    # One "Connect with ChatGPT" button: OpenAI's sign-in for apps (works for every plan) opens in the
+    # same tab and comes back to "You're all set". No plan question, no extra tabs, no plan sign-in tried.
     signout()
     mock('/__reset', {})
-    mock('/__mode', {'free_plan': True})
+    T.sweval("() => chrome.storage.local.remove('authStatus')")
     p = T.ctx.new_page()
     p.goto(T.url('signin.html'))
+    assert p.inner_text('#go') == 'Connect with ChatGPT'
+    assert 'Which ChatGPT plan' not in p.inner_text('body') and not p.locator('#freeLink').count()
+    assert 'every ChatGPT plan' in p.inner_text('#start') and 'Allow' in p.inner_text('#start')
+    assert 'Codex' in p.inner_text('#start') and 'phone' in p.inner_text('#start')
+    n_tabs = len(T.ctx.pages)
     p.click('#go')
-    p.wait_for_selector('#free:not([hidden])', timeout=15000)
-    assert p.is_visible('#freeWhy') and 'ChatGPT Free' in p.inner_text('#freeWhy')
-    assert not p.is_visible('#start') and not p.is_visible('#error'), p.inner_text('body')
-    body = p.inner_text('#free')
-    for must in ('Codex', 'phone', 'free plan', 'password stays with OpenAI'):
-        assert must in body, must
-    assert 'invalid_grant' not in p.inner_text('body')
-    assert not T.local('account').get('account')
-    # Continue: the Codex sign-in, then connected on the free plan.
-    p.click('#freeGo')
+    p.wait_for_url('**/signin.html', timeout=15000)
     p.wait_for_selector('#done:not([hidden])', timeout=15000)
     assert 'ChatGPT Free' in p.inner_text('.who'), p.inner_text('.who')
+    assert len(T.ctx.pages) == n_tabs, [x.url for x in T.ctx.pages]
     a = T.local('account')['account']
     assert a['method'] == 'free' and a['accountId'] == 'acct-free-1' and a['plan'] == 'free' and a['refreshToken'], a
     log = mock('/__log')
+    assert not any(e['path'].startswith('/api/accounts/authorize') for e in log), 'plan sign-in should not be tried'
     authz = [e for e in log if e['path'].startswith('/oauth/authorize')][-1]['query']
     assert authz['client_id'] == 'app_EMoamEEZ73f0CkXaXp7hrann' and authz['redirect_uri'] == 'http://localhost:1455/auth/callback', authz
     assert authz['originator'] == 'chatgpt_browser_extension' and authz['code_challenge_method'] == 'S256'
     tok = [e for e in log if e['path'] == '/oauth/token'][-1]['form']
     assert tok['grant_type'] == 'authorization_code' and tok['client_id'] == 'app_EMoamEEZ73f0CkXaXp7hrann'
-    assert not any('authorize' in x.url or 'localhost:1455' in x.url for x in T.ctx.pages)
+    assert T.local('authStatus')['authStatus']['state'] == 'signed_in'
     p.close()
 
 
@@ -962,99 +1037,126 @@ def free_account_token_refresh():
 
 
 @test
-def free_link_and_back_on_signin_page():
+def one_button_paid_plan_is_named_and_uses_its_plan():
+    # A Plus account through the same button: labeled "ChatGPT Plus" everywhere, answers on the everyday
+    # model, and running out of the plan's allowance never says "upgrade to Plus".
     signout()
     mock('/__reset', {})
+    mock('/__mode', {'plan': 'plus'})
+    T.sweval("() => chrome.storage.local.remove(['authStatus', 'models'])")
     p = T.ctx.new_page()
     p.goto(T.url('signin.html'))
-    assert 'every plan' in p.inner_text('.need') and 'Free' in p.inner_text('#freeLink')
-    p.click('#freeLink')
-    p.wait_for_selector('#free:not([hidden])')
-    assert not p.is_visible('#freeWhy')
-    assert p.inner_text('#title') == 'Set up with ChatGPT Free'
-    p.click('#freeBack')
-    p.wait_for_selector('#start:not([hidden])')
-    # Signing out of a free account leaves the regular sign-in working as before.
     p.click('#go')
+    p.wait_for_url('**/signin.html', timeout=15000)
     p.wait_for_selector('#done:not([hidden])', timeout=15000)
+    assert 'ChatGPT Plus' in p.inner_text('.who'), p.inner_text('.who')
     a = T.local('account')['account']
-    assert a.get('method') != 'free' and a['clientId'].startswith('oaiapp_'), a
-    assert 'Free' not in p.inner_text('.who')
+    assert a['method'] == 'free' and a['plan'] == 'plus', a
+    p.goto(T.url('options.html'))
+    p.wait_for_selector('#acctIn:not([hidden])')
+    assert '(ChatGPT Plus)' in p.inner_text('#email'), p.inner_text('#email')
     p.close()
+    T.sweval("() => chrome.storage.local.set({welcomed: true})")
+    page, panel, tid = T.panel_for(PAGES + '/article.html')
+    assert 'ChatGPT Plus' in panel.inner_text('#plan') and 'Manage usage' in panel.inner_text('#plan'), panel.inner_text('#plan')
+    before = len(mock('/__log'))
+    ask(panel, 'What is this page about?')
+    calls = [e for e in mock('/__log')[before:] if e['path'] == '/codex/responses']
+    assert calls and calls[-1]['body']['model'] == 'gpt-6.2-sol', calls[-1]['body']['model'] if calls else None
+    panel.click('#newChat')
+    ask(panel, 'TRIGGER_429 please')
+    n = panel.inner_text('.notice')
+    assert "plan's usage limit" in n and 'Plus gives you' not in n, n
+    assert panel.locator('.notice button', has_text='Check usage').count() == 1
+    assert panel.locator('.notice button', has_text='See ChatGPT Plus').count() == 0
+    page.close(); panel.close()
+    mock('/__reset', {})
 
 
 @test
-def free_back_then_plus_on_free_account_still_explains():
-    # Peek at Free, go back, pick Plus on a free account: still lands on the free setup, never a dead end.
+def coming_back_mid_sign_in_offers_to_continue():
+    # Someone presses Back on OpenAI's page: the sign-in page says to finish there and offers to carry on.
     signout()
     mock('/__reset', {})
+    mock('/__mode', {'hold': True})
+    T.sweval("() => chrome.storage.local.remove('authStatus')")
     p = T.ctx.new_page()
     p.goto(T.url('signin.html'))
-    p.click('#freeLink'); p.wait_for_selector('#free:not([hidden])')
-    p.click('#freeBack'); p.wait_for_selector('#start:not([hidden])')
-    mock('/__mode', {'free_plan': True})
     p.click('#go')
-    p.wait_for_selector('#freeWhy:not([hidden])', timeout=15000)
-    assert p.is_visible('#freeGo') and not p.is_visible('#error')
-    mock('/__reset', {})
+    p.wait_for_url('**/add-phone', timeout=10000)
+    p.go_back(); p.go_back()
+    p.wait_for_url('**/signin.html*', timeout=10000)
+    p.wait_for_selector('#pending:not([hidden])', timeout=5000)
+    assert p.is_visible('#pendingGo') and not p.is_visible('#again'), p.inner_text('#pending')
+    assert "OpenAI's page" in p.inner_text('#pending')
+    mock('/__mode', {'hold': False})
+    p.click('#pendingGo')
+    p.wait_for_url('**/signin.html', timeout=15000)
+    p.wait_for_selector('#done:not([hidden])', timeout=15000)
+    assert T.local('account')['account']['method'] == 'free'
     p.close()
 
 
 @test
-def rating_ask_after_good_answers_once():
-    # A rating card appears after a few good answers; "Not now" hides it and waits; "Rate it" never asks again.
-    if not T.local('account').get('account'):
-        mock('/__reset', {})
-        T.sweval("() => chrome.storage.local.remove('authStatus')")
-        sign_in()
+def rating_card_is_off_for_now():
+    # "Enjoying it? Rate it" is switched off (ASK_FOR_RATING in sidepanel.js): never shown, however many good answers.
+    ensure_signed_in()
     T.sweval("() => chrome.storage.local.set({rate: {good: 0, state: 'new'}, statsOptIn: false, welcomed: true, prompts: {}})")
     page, panel, tid = T.panel_for(PAGES + '/article.html')
-    for i in range(3):
+    for i in range(5):
         ask(panel, f'/ask question {i}?')
-    assert not panel.is_visible('#rateAsk')
-    ask(panel, '/ask question 3?')
-    panel.wait_for_selector('#rateAsk:not([hidden])', timeout=5000)
-    assert 'Chrome Web Store' in panel.inner_text('#rateAsk')
-    panel.click('#rateNo')
-    assert not panel.is_visible('#rateAsk')
-    r = T.local('rate')['rate']
-    assert r['state'] == 'later' and r['good'] == 0, r
-    for i in range(4):
-        ask(panel, f'/ask again {i}?')
-    assert not panel.is_visible('#rateAsk')   # too soon after "Not now"
-    # Two weeks later it asks once more; "Rate it" opens the reviews page and stops asking.
-    T.sweval("() => chrome.storage.local.get(['rate', 'prompts']).then(({rate, prompts}) => chrome.storage.local.set({rate: {...rate, at: Date.now() - 15 * 864e5}, prompts: {...prompts, last: Date.now() - 15 * 864e5}}))")
-    ask(panel, '/ask later?')
-    panel.wait_for_selector('#rateAsk:not([hidden])', timeout=5000)
-    with T.ctx.expect_page() as pi:
-        panel.click('#rateYes')
-    assert pi.value.url.endswith('/nhddlbkakdlmkogdnmbadepphblklknl/reviews'), pi.value.url
-    pi.value.close()
-    assert T.local('rate')['rate']['state'] == 'done'
-    for i in range(4):
-        ask(panel, f'/ask done {i}?')
     assert not panel.is_visible('#rateAsk')
     page.close(); panel.close()
 
 
 @test
-def free_button_straight_to_free_signin():
-    # The main free path: pick Free on the plan picker, then Continue, with no Plus attempt first.
+def free_signin_tab_closed_is_counted_and_offers_retry():
+    """Closing the tab on OpenAI's page mid-way: next time the page says so kindly, and the opted-in count says which OpenAI page they stopped on."""
     signout()
     mock('/__reset', {})
+    mock('/__mode', {'hold': True})
+    sent = []
+    def grab(route):
+        sent.append(route.request.post_data or '')
+        route.fulfill(status=204, body='')
+    T.ctx.route('https://chatgptbrowserextension.com/api/e', grab)
+    T.sweval("() => chrome.storage.local.set({statsOptIn: true}).then(() => chrome.storage.local.remove('authStatus'))")
+    p = T.ctx.new_page()
+    p.goto(T.url('signin.html'))
+    p.click('#go')
+    p.wait_for_url('**/add-phone', timeout=10000)
+    time.sleep(0.5)
+    p.close()
+    time.sleep(0.8)
+    p = T.ctx.new_page()
+    p.goto(T.url('signin.html'))
+    p.wait_for_selector('#error:not([hidden])', timeout=5000)
+    assert 'closed before signing in finished' in p.inner_text('#error'), p.inner_text('#error')
+    assert p.is_visible('#go'), p.inner_text('body')
+    fails = [e['p'] for raw in sent for e in json.loads(raw) if e['e'] == 'signin_fail']
+    assert fails and fails[-1]['code'] == 'closed' and fails[-1]['step'] == 'add-phone' and fails[-1]['method'] == 'free', fails
+    # Trying again works.
+    mock('/__mode', {'hold': False})
+    p.click('#go')
+    p.wait_for_url('**/signin.html', timeout=15000)
+    p.wait_for_selector('#done:not([hidden])', timeout=15000)
+    T.ctx.unroute('https://chatgptbrowserextension.com/api/e')
+    p.close()
+
+@test
+def free_signin_shows_openai_error_message_not_object():
+    signout()
+    mock('/__reset', {})
+    mock('/__mode', {'token_obj_error': True})
     T.sweval("() => chrome.storage.local.remove('authStatus')")
     p = T.ctx.new_page()
     p.goto(T.url('signin.html'))
-    p.click('#freeLink')
-    p.wait_for_selector('#free:not([hidden])')
-    assert not p.is_visible('#freeWhy')
-    p.click('#freeGo')
-    p.wait_for_selector('#done:not([hidden])', timeout=15000)
-    assert 'ChatGPT Free' in p.inner_text('.who')
-    log = mock('/__log')
-    assert not any(e['path'].startswith('/api/accounts/authorize') for e in log), 'official sign-in should not be tried'
-    assert any(e['path'].startswith('/oauth/authorize') for e in log)
-    assert T.local('account')['account']['method'] == 'free'
+    p.click('#go')
+    p.wait_for_url('**/signin.html', timeout=15000)
+    p.wait_for_selector('#error:not([hidden])', timeout=15000)
+    msg = p.inner_text('#error')
+    assert 'Could not validate' in msg and 'object' not in msg, msg
+    mock('/__reset', {})
     p.close()
 
 
@@ -1073,7 +1175,12 @@ def answer_thumbs_down_report_shows_and_sends_only_listed():
     page, panel, tid = T.panel_for(PAGES + '/article.html')
     ask(panel, 'Who is quoted here?')
     n = len(T.reports)
-    panel.locator('.msg.assistant .tools .thumb[aria-label="Not good"]').last.click()
+    tools = panel.locator('.msg.assistant .tools').last
+    # Quiet icons like ChatGPT's: Copy, thumbs up, thumbs down, Retry (no emoji), always visible.
+    assert [x.get_attribute('aria-label') for x in tools.locator('.ib').all()] == ['Copy', 'Good answer', 'Bad answer', 'Retry']
+    assert '👍' not in tools.inner_text() and '👎' not in tools.inner_text()
+    tools.locator('.fb-bad').click()
+    assert not tools.locator('.fb-good').count(), 'the other thumb stays after choosing'
     box = panel.locator('.report').last
     box.wait_for()
     txt = box.inner_text()
@@ -1089,6 +1196,40 @@ def answer_thumbs_down_report_shows_and_sends_only_listed():
 
 
 @test
+def answer_good_feedback_copy_and_retry():
+    # Good answer sends just the rating; Copy copies; Retry asks the same question again in place of the old answer.
+    ensure_signed_in()
+    T.sweval("() => chrome.storage.local.set({shareTasks: false, welcomed: true})")
+    page, panel, tid = T.panel_for(PAGES + '/article.html')
+    ask(panel, 'What is this page about?')
+    tools = panel.locator('.msg.assistant .tools').last
+    n = len(T.reports)
+    if os.environ.get('CBE_SHOT'): panel.screenshot(path=os.environ['CBE_SHOT'])
+    tools.locator('.fb-good').click()
+    t0 = time.time()
+    while len(T.reports) == n and time.time() - t0 < 5: panel.wait_for_timeout(200)
+    r = T.reports[-1]
+    assert r['kind'] == 'answer' and r['rating'] == 'up' and 'task' not in r, r
+    assert tools.locator('.fb-good').is_disabled() and not tools.locator('.fb-bad').count()
+    panel.context.grant_permissions(['clipboard-read', 'clipboard-write'])
+    tools.locator('[aria-label="Copy"]').click()
+    panel.wait_for_timeout(300)
+    assert 'Mock reply to: What is this page about?' in panel.evaluate('navigator.clipboard.readText()')
+    before = len(mock('/__log'))
+    n_ans = panel.locator('.msg.assistant').count()
+    n_q = panel.locator('.msg.user').count()
+    n_done = panel.evaluate(DONE_JS)
+    earlier = re.search(r'Earlier answers: (\d+)', panel.inner_text('.msg.assistant >> nth=-1')).group(1)
+    tools.locator('[aria-label="Retry"]').click()
+    wait_answer(panel, n_done - 1)
+    assert panel.locator('.msg.assistant').count() == n_ans and panel.locator('.msg.user').count() == n_q
+    calls = [e for e in mock('/__log')[before:] if e['path'] in ('/v1/responses', '/codex/responses')]
+    assert calls, 'retry should ask again'
+    assert f'Earlier answers: {earlier}' in panel.inner_text('.msg.assistant >> nth=-1'), panel.inner_text('#log')   # the replaced answer isn't sent back
+    page.close(); panel.close()
+
+
+@test
 def task_report_link_and_auto_share_redacts_typing():
     ensure_signed_in()
     reset_fixture_state()
@@ -1100,7 +1241,13 @@ def task_report_link_and_auto_share_redacts_typing():
     assert r['status'] == 'Finished', r
     panel.wait_for_function("n => document.querySelectorAll('.msg.task .tools').length > 0", arg=0)
     card = panel.locator('.msg.task').last
-    assert card.locator('.thumb').count() == 2 and card.locator('.report-link').count() == 0  # finished: no "Didn't work?"
+    assert card.locator('.fb-good').count() == 1 and card.locator('.report-link').count() == 0  # finished: no "Report a problem"
+    # Done: the live line is gone, only the result shows; steps are under "…" > View steps.
+    assert card.locator('.task-live').count() == 0 and not card.locator('.task-steps').is_visible()
+    card.locator('[aria-label="More"]').click()
+    assert 'steps ·' in card.locator('.fb-menu').inner_text()
+    card.locator('.fb-menu button', has_text='View steps').click()
+    assert card.locator('.task-steps').is_visible()
     t0 = time.time()
     while len(T.reports) == n and time.time() - t0 < 5: time.sleep(0.2)
     auto = T.reports[-1]
@@ -1119,7 +1266,8 @@ def task_report_link_and_auto_share_redacts_typing():
     panel2.fill('#input', '/do MOCK_FOREVER keep scrolling')
     panel2.press('#input', 'Enter')
     panel2.wait_for_function("() => document.querySelectorAll('.task-steps li.ok').length >= 1", timeout=20000)
-    panel2.wait_for_function("() => /step \\d+ · \\d+:\\d\\d/.test(document.querySelector('.task-time').textContent)", timeout=5000)  # live progress
+    # While it works: one live line saying what it's doing, the step list tucked away.
+    assert panel2.is_visible('.task-now') and panel2.inner_text('.task-now').endswith('…') and not panel2.is_visible('.task-steps')
     panel2.click('#stop')
     panel2.wait_for_selector('.report-link', timeout=10000)
     m = len(T.reports)
@@ -1156,34 +1304,40 @@ def prompts_limited_to_one_per_day():
     assert not panel.is_visible('#rateAsk'), 'another prompt was shown within a day'
     T.sweval("() => chrome.storage.local.set({prompts: {last: Date.now() - 25 * 3600e3}})")
     ask(panel, '/ask one more?')
-    panel.wait_for_selector('#rateAsk:not([hidden])', timeout=5000)
+    assert not panel.is_visible('#rateAsk'), 'the rating card is switched off for now'
     page.close(); panel.close()
 
 
 @test
-def share_tasks_asked_only_of_people_who_said_yes_to_counts():
+def failed_task_counts_say_why():
+    """A Do-it task that fails sends its cause (an error code, never text) with the opted-in counts."""
     ensure_signed_in()
-    reset_fixture_state()
     sent = []
     def grab(route):
         sent.append(route.request.post_data or '')
         route.fulfill(status=204, body='')
     T.ctx.route('https://chatgptbrowserextension.com/api/e', grab)
-    for opt, expect in ((False, False), (True, True)):
-        mock('/__reset', {})
-        T.sweval(f"() => chrome.storage.local.set({{statsOptIn: {str(opt).lower()}, prompts: {{}}, rate: {{good: 0, state: 'done'}}}}).then(() => chrome.storage.local.remove('shareTasks'))")
-        page, panel, tid = T.panel_for(PAGES + '/agent/quiz.html')
-        r = run_task(panel, 'MOCK_QUIZ answer it')
-        panel.wait_for_timeout(800)
-        assert panel.is_visible('#shareAsk') == expect, (opt, r['status'])
-        if expect:
-            panel.click('#shareNo')
-            assert T.local('shareTasks')['shareTasks'] is False
-            panel.wait_for_timeout(600)
-            choices = [(e['p'].get('which'), e['p'].get('choice')) for raw in sent for e in json.loads(raw) if e['e'] == 'prompt']
-            assert ('share', 'shown') in choices and ('share', 'no') in choices, choices
-        page.close(); panel.close()
+    T.sweval("() => chrome.storage.local.set({statsOptIn: true, prompts: {}, rate: {good: 0, state: 'done'}, shareTasks: false})")
+    page, panel, tid = T.panel_for(PAGES + '/agent/quiz.html')
+    r = run_task(panel, 'TRIGGER_429 answer the quiz')
+    panel.wait_for_timeout(1500)
+    ends = [e['p'] for raw in sent for e in json.loads(raw) if e['e'] == 'doit_end']
+    assert ends and ends[-1]['outcome'] == 'error' and ends[-1].get('code') == 'rate_limit', (r['status'], ends)
     T.ctx.unroute('https://chatgptbrowserextension.com/api/e')
+    page.close(); panel.close()
+
+@test
+def share_tasks_question_is_off_for_now():
+    # "Share the tasks you ask it to do?" is switched off (ASK_TO_SHARE_TASKS in sidepanel.js), even for people who share counts.
+    ensure_signed_in()
+    reset_fixture_state()
+    mock('/__reset', {})
+    T.sweval("() => chrome.storage.local.set({statsOptIn: true, prompts: {}, rate: {good: 0, state: 'done'}}).then(() => chrome.storage.local.remove('shareTasks'))")
+    page, panel, tid = T.panel_for(PAGES + '/agent/quiz.html')
+    r = run_task(panel, 'MOCK_QUIZ answer it')
+    panel.wait_for_timeout(800)
+    assert not panel.is_visible('#shareAsk'), r['status']
+    page.close(); panel.close()
 
 
 def main():
@@ -1203,7 +1357,7 @@ def main():
             T.sweval("base => chrome.storage.local.set({dev: {authBase: base, apiBase: base + '/v1', freeApiBase: base + '/codex'}})", MOCK)
             time.sleep(1.5)
             for fn in TESTS:
-                if flt and flt not in fn.__name__:
+                if flt and not any(f in fn.__name__ for f in flt.split(',')):
                     continue
                 t0 = time.time()
                 try:

@@ -1,14 +1,15 @@
 // Service worker: routes model requests, runs sign-in, and wires up the
 // sidebar, right-click menu and writing helper.
 
-import { maybeFinish, startSignIn, signOut } from './auth.js';
+import { maybeFinish, startSignIn, signOut, noteAuthTab, authTabClosed } from './auth.js';
 import { streamResponse, userText, assistantText, listModels, LlmError, usage } from './llm.js';
 import { AGENT, chatInstructions, LIVE_RE } from './prompts.js';
 
 // ---- Sign-in: catch the redirect in the sign-in tab ----
 chrome.tabs.onUpdated.addListener((tabId, info) => {
-  if (info.url) maybeFinish(tabId, info.url);
+  if (info.url) maybeFinish(tabId, info.url).then(done => { if (!done) noteAuthTab(tabId, info.url); });
 });
+chrome.tabs.onRemoved.addListener(tabId => { authTabClosed(tabId); });
 
 // ---- Install / startup ----
 chrome.runtime.onInstalled.addListener(async ({ reason }) => {
@@ -32,7 +33,8 @@ chrome.runtime.onInstalled.addListener(async ({ reason }) => {
 chrome.runtime.onStartup.addListener(setup);
 
 async function setup() {
-  // The sidebar opens per tab: clicking the icon opens it for this tab only.
+  // One sidebar per tab, like OpenAI's and Anthropic's extensions: it shows only on the tabs where
+  // you opened it (each with its own conversation), so it's always clear which page it works on.
   await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false }).catch(() => {});
   await chrome.sidePanel.setOptions({ enabled: false }).catch(() => {});
   await menus();
@@ -50,15 +52,16 @@ chrome.storage.onChanged.addListener((changes, area) => {
 });
 
 // ---- Sidebar ----
-function openPanel(tabId, pending) {
-  // sidePanel.open must run in the same turn as the user's click, so neither
-  // call is awaited.
-  chrome.sidePanel.setOptions({ tabId, path: 'sidepanel.html', enabled: true });
-  chrome.sidePanel.open({ tabId }).catch(e => console.warn('sidePanel.open', e));
-  if (pending) chrome.storage.session.set({ ['pending:' + tabId]: { ...pending, at: Date.now() } });
+// Each tab's sidebar is its own page, tied to that tab (sidepanel.js reads ?tab=).
+export const panelPath = tabId => `sidepanel.html?tab=${tabId}`;
+function openPanel(tab, pending) {
+  // sidePanel.open must run in the same turn as the user's click, so it isn't awaited.
+  chrome.sidePanel.setOptions({ tabId: tab.id, path: panelPath(tab.id), enabled: true }).catch(() => {});
+  chrome.sidePanel.open({ tabId: tab.id }).catch(e => console.warn('sidePanel.open', e));
+  if (pending) chrome.storage.session.set({ ['pending:' + tab.id]: { ...pending, at: Date.now() } });
 }
 
-chrome.action.onClicked.addListener(tab => openPanel(tab.id));
+chrome.action.onClicked.addListener(tab => openPanel(tab));
 
 // ---- Right-click menu ----
 // Rebuilds can overlap (startup plus a settings change), so run them in order.
@@ -77,20 +80,24 @@ async function buildMenus() {
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
   if (!tab?.id) return;
-  if (info.menuItemId === 'ask') openPanel(tab.id, { prompt: `Explain this: "${info.selectionText}"`, usePage: true });
-  else if (info.menuItemId === 'summarize') openPanel(tab.id, { prompt: 'Summarize this page.', usePage: true });
+  if (info.menuItemId === 'ask') openPanel(tab, { prompt: `Explain this: "${info.selectionText}"`, usePage: true });
+  else if (info.menuItemId === 'summarize') openPanel(tab, { prompt: 'Summarize this page.', usePage: true });
 });
 
 const SITE = 'https://chatgptbrowserextension.com';
 const SIGNIN_WELCOME = chrome.runtime.getURL('signin.html?welcome=1');
+// Sign-in lives on our website: the extension's sign-in card is embedded in this page.
+const CONNECT = `${SITE}/connect/?x=${chrome.runtime.id}`;
 
 // Turn the install tab into the sign-in page, once.
 async function toSignin(tabId, why) {
   const { welcomeTab } = await chrome.storage.session.get('welcomeTab').catch(() => ({}));
   if (welcomeTab !== tabId) return;                 // already handled
   await chrome.storage.session.remove('welcomeTab').catch(() => {});
-  const ok = await chrome.tabs.update(tabId, { url: SIGNIN_WELCOME, active: true }).then(() => true, () => false);
-  if (!ok && why === 'timeout') chrome.tabs.create({ url: SIGNIN_WELCOME });   // the tab was closed
+  // The site loaded (why = 'site'): stay on it. If it never loaded (offline), use the extension's own page.
+  const url = why === 'site' ? CONNECT : SIGNIN_WELCOME;
+  const ok = await chrome.tabs.update(tabId, { url, active: true }).then(() => true, () => false);
+  if (!ok && why === 'timeout') chrome.tabs.create({ url });   // the tab was closed
 }
 
 // Our website's welcome page asks to continue to sign-in. Only that page, only that request.
@@ -107,17 +114,18 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, reply) => {
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   (async () => {
     switch (msg?.type) {
-      case 'open-signin': {
+      case 'open-signin': { chrome.tabs.create({ url: CONNECT }); return { ok: true }; }
+      case 'open-signin-old': {
         // Reuse an open sign-in page instead of stacking tabs.
         const url = chrome.runtime.getURL('signin.html');
         const [tab] = await chrome.tabs.query({ url: url + '*' });
         if (tab) chrome.tabs.update(tab.id, { active: true }); else chrome.tabs.create({ url });
         return { ok: true };
       }
-      case 'start-signin': await startSignIn(msg.method === 'free' ? 'free' : 'chatgpt'); return { ok: true };
+      case 'start-signin': await startSignIn(msg.method === 'free' ? 'free' : 'chatgpt', { tabId: msg.tabId, pickAccount: !!msg.pickAccount, returnTo: msg.embed ? CONNECT : '' }); return { ok: true };
       case 'signout': await signOut(); return { ok: true };
       case 'open-options': chrome.runtime.openOptionsPage(); return { ok: true };
-      case 'open-panel': if (sender.tab) openPanel(sender.tab.id, msg.pending); return { ok: true };
+      case 'open-panel': if (sender.tab) openPanel(sender.tab, msg.pending); return { ok: true };
       case 'models':
         try { return { ids: await listModels(msg.force) }; } catch (e) { return { error: e.message }; }
       default: return undefined;
@@ -135,7 +143,7 @@ chrome.runtime.onConnect.addListener(port => {
     try {
       const req = build(msg);
       let text = '';
-      for await (const delta of streamResponse({ ...req, signal: ctrl.signal })) {
+      for await (const delta of streamResponse({ ...req, signal: ctrl.signal, onBusy: () => post(port, { type: 'busy' }) })) {
         text += delta;
         post(port, { type: 'delta', text: delta });
       }
@@ -154,7 +162,7 @@ function build(msg) {
   if (msg.task === 'chat') {
     const input = (msg.messages || []).map(m => (m.role === 'assistant' ? assistantText(m.text) : userText(m.text)));
     const last = msg.messages?.at(-1)?.text || '';
-    return { instructions: chatInstructions(msg.pages || [], msg.route), input, kind: 'smart', webSearch: LIVE_RE.test(last) };
+    return { instructions: chatInstructions(msg.pages || [], msg.route, msg.tabs || ''), input, kind: 'smart', webSearch: LIVE_RE.test(last) };
   }
   if (msg.task === 'agent') {
     const content = [{ type: 'input_text', text: msg.text }];
@@ -181,7 +189,7 @@ function post(port, m) {
 
 // Handles for the automated test suite (unpacked builds only use them).
 globalThis.__cbeTest = {
-  openPanel, menus,
+  openPanel: async (tabId, pending) => openPanel(await chrome.tabs.get(tabId), pending), menus,
   usage: () => ({ ...usage, chars: { ...promptChars } }),
   resetUsage: () => { for (const k in usage) usage[k] = 0; for (const k in promptChars) delete promptChars[k]; },
   // One-shot model call (used by the test suite's AI judge).

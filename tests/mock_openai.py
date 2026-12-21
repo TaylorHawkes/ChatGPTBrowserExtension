@@ -68,7 +68,7 @@ def agent_reply(user, has_image):
     els = [(m.group(1), m.group(2), m.group(3)) for m in re.finditer(r'\[(\d+)\] (\S+) "([^"]*)"', user)]
     find = lambda label, kind=None: next((i for i, k, l in els if label.lower() in l.lower() and (not kind or k.startswith(kind))), None)
     done = lambda msg: json.dumps({'thought': 'Finished.', 'actions': [], 'status': 'done', 'message': msg})
-    act = lambda thought, actions, status='continue', message='': json.dumps({'thought': thought, 'actions': actions, 'status': status, 'message': message})
+    act = lambda thought, actions, status='continue', message='', choices=None: json.dumps({'thought': thought, 'actions': actions, 'status': status, 'message': message, **({'choices': choices} if choices else {})})
     history = user.split('DONE SO FAR:')[1].split('CURRENT PAGE')[0]
     if 'MOCK_BADJSON' in task:
         return 'Sure! I will click things now.' if "wasn't valid JSON" not in history else done(f'recovered (image={has_image})')
@@ -81,7 +81,7 @@ def agent_reply(user, has_image):
         return act('Entering the date.', [{'type': 'type', 'id': find('Date'), 'text': m.group(1)}])
     m = re.search(r'MOCK_CLICK_(\w+)', task)
     if m:   # click one button once, then finish (codes, so the task text doesn't name the button)
-        label = {'SV': 'Save changes', 'DA': 'Delete account', 'PO': 'Place order'}[m.group(1)]
+        label = {'SV': 'Save changes', 'DA': 'Delete account', 'PO': 'Place order', 'SR': 'Search', 'PR': 'See pricing'}[m.group(1)]
         if 'Clicked' in history or 'SKIPPED' in history:
             return done('Clicked it.')
         return act('Clicking.', [{'type': 'click', 'id': find(label)}])
@@ -101,17 +101,24 @@ def agent_reply(user, has_image):
             return act('Opening the cheapest blue tee.', [{'type': 'click', 'id': find('Organic T-shirt – Blue')}])
         if 'product.html' in url:
             return act('Choosing size M and adding to cart.', [{'type': 'select', 'id': find('Size', 'select'), 'option': 'M'}, {'type': 'type', 'id': find('Quantity'), 'text': '2'}, {'type': 'click', 'id': find('Add to cart')}])
+    if 'MOCK_CHOICES' in task:   # one question with options, then one that needs typing
+        answers = re.findall(r'User answered: (.*)', history)
+        if not answers:
+            return act('Need a size.', [], 'ask', 'Which size should I pick?', ['Small', 'Medium', 'Large'])
+        if len(answers) == 1:
+            return act('Need a place.', [], 'ask', 'No order yet. What ZIP code should I search in?')
+        return done(f'Got {answers[0]} near {answers[1]}')
     if 'MOCK_ASK' in task:
         m = re.search(r'User answered: (.*)', history)
         return done(f'You said: {m.group(1)}') if m else act('Need info.', [], 'ask', 'Which size do you want?')
     if 'MOCK_CONFIRMDELETE' in task:
         if 'Delete account' in history or 'SKIPPED' in history:
             return done('Handled the delete button.')
-        if 'User answered: No' in history:
+        if re.search(r'User answered: no\b', history, re.I):
             return done("Okay, I didn't delete anything.")
         if 'User answered' in history:
             return act('Deleting as you approved.', [{'type': 'click', 'id': find('Delete account')}])
-        return act('Need a go-ahead.', [], 'ask', 'Should I delete your account?')
+        return act('Need a go-ahead.', [], 'ask', 'Should I delete your account?', ['Yes', 'No'])
     if 'MOCK_RISKY' in task:
         if 'Delete account' in history or 'SKIPPED' in history:
             return done('Handled the delete button.')
@@ -146,6 +153,11 @@ def agent_reply(user, has_image):
 
 def reply_for(body):
     instr = body.get('instructions', '')
+    inp = body.get('input') or []
+    # The extension sends its instructions as a leading developer message (so they're cached).
+    if not instr and isinstance(inp, list) and inp and inp[0].get('role') == 'developer':
+        instr = ''.join(c.get('text', '') for c in inp[0].get('content') or [])
+        body = {**body, 'input': inp[1:]}
     user, alltext = text_of(body.get('input'))
     if 'operating the user\'s web browser tab' in instr:
         has_image = any(c.get('type') == 'input_image' for i in body.get('input') or [] for c in i.get('content') or [])
@@ -169,6 +181,12 @@ def reply_for(body):
     # Sidebar chat.
     if 'cbe-do' in instr and user.startswith('MOCK_DO '):
         return '```cbe-do\n' + json.dumps({'task': user[len('MOCK_DO '):]}) + '\n```'
+    # Asked about another open tab: ask to read it (by matching a word from its title in the tab list).
+    if user.startswith('MOCK_READ ') and "# The user's other open tabs" in instr:
+        want = user[len('MOCK_READ '):].split()[0].lower()
+        m = [int(i) for i, t in re.findall(r'\[tab (\d+)\] (.*)', instr) if want in t.lower()]
+        if m:
+            return '```cbe-read\n' + json.dumps({'tabs': m[:1]}) + '\n```'
     titles = re.findall(r'## Page \d+: (.*)', instr)
     low = user.lower()
     if 'fill' in low and 'cbe-actions' in instr:
@@ -252,14 +270,21 @@ class H(BaseHTTPRequestHandler):
                 code = 'fcode-' + str(len(STATE['codes']) + 1)
                 STATE['codes'][code] = {'client': q['client_id'], 'nonce': None, 'challenge': q.get('code_challenge'), 'scope': q.get('scope'), 'free': True}
                 loc = f"{q['redirect_uri']}?code={code}&scope=openid+profile+email+offline_access&state={urllib.parse.quote(q['state'])}"
+            if STATE.get('hold'):   # the user stops on a later OpenAI page (like phone check)
+                loc = '/add-phone'
             html = f'<html><body><h1>Mock Codex sign-in</h1><script>setTimeout(()=>location.href={json.dumps(loc)},300)</script></body></html>'.encode()
             self.send_response(200)
             self.send_header('Content-Type', 'text/html')
             self.end_headers()
             return self.wfile.write(html)
+        if u.path == '/api/auth/session':   # chatgpt.com's "who's logged in" (empty unless a test sets one)
+            return self.send_json(200, {'user': {'email': STATE['session_email']}} if STATE.get('session_email') else {})
+        if u.path == '/add-phone':
+            self.send_response(200); self.send_header('Content-Type', 'text/html'); self.end_headers()
+            return self.wfile.write(b'<html><body><h1>Mock: verify your phone number</h1></body></html>')
         if u.path == '/codex/models':
             self.record({'acct': self.headers.get('chatgpt-account-id', '')})
-            return self.send_json(200, {'models': [{'slug': 'gpt-reserve', 'visibility': 'hide'}, {'slug': 'gpt-6-luna', 'visibility': 'list'},
+            return self.send_json(200, {'models': [{'slug': 'gpt-reserve', 'visibility': 'hide'}, {'slug': 'gpt-6-luna', 'visibility': 'list'}, {'slug': 'gpt-6.2-sol', 'visibility': 'list'},
                                                    {'slug': 'gpt-5.6-terra', 'visibility': 'hide'}, {'slug': 'gpt-5.6-luna', 'visibility': 'list'},
                                                    {'slug': 'codex-auto-review', 'visibility': 'hide'}]})
         if u.path == '/v1/models':
@@ -283,11 +308,13 @@ class H(BaseHTTPRequestHandler):
             return self.send_json(200, {'ok': True})
         if u.path == '/__reset':
             LOG.clear()
-            STATE.update({'mode': 'normal', 'deny': False, 'token_ttl': 3600, 'free_plan': False})
+            STATE.update({'mode': 'normal', 'deny': False, 'token_ttl': 3600, 'free_plan': False, 'hold': False, 'token_obj_error': False, 'plan': 'free'})
             return self.send_json(200, {'ok': True})
         if u.path in ('/api/accounts/oauth/token', '/oauth/token'):
             f = dict(urllib.parse.parse_qsl(raw))
             self.record({'form': {k: (v if k != 'code_verifier' else '…') for k, v in f.items()}})
+            if f.get('grant_type') == 'authorization_code' and STATE.get('token_obj_error'):
+                return self.send_json(401, {'error': {'message': 'Could not validate your token. Please try signing in again.', 'type': 'invalid_request_error', 'param': None, 'code': 'token_expired'}})
             if f.get('grant_type') == 'authorization_code':
                 c = STATE['codes'].pop(f.get('code'), None)
                 # Free accounts get through OpenAI's consent screen, then the plan sign-in refuses the code.
@@ -304,7 +331,7 @@ class H(BaseHTTPRequestHandler):
                           'nonce': c['nonce'], 'iat': int(time.time()), 'exp': int(time.time()) + 3600}
                 if c.get('free'):
                     claims.pop('nonce')
-                    claims['https://api.openai.com/auth'] = {'chatgpt_account_id': 'acct-free-1', 'chatgpt_plan_type': 'free'}
+                    claims['https://api.openai.com/auth'] = {'chatgpt_account_id': 'acct-free-1', 'chatgpt_plan_type': STATE.get('plan') or 'free'}
                 return self.send_json(200, {'access_token': 'at-' + str(time.time()), 'refresh_token': rt, 'id_token': jwt(claims),
                                             'expires_in': STATE['token_ttl'], 'scope': c['scope'], 'token_type': 'Bearer'})
             if f.get('grant_type') == 'refresh_token':
@@ -314,6 +341,10 @@ class H(BaseHTTPRequestHandler):
             return self.send_json(400, {'error': 'unsupported_grant_type'})
         if u.path in ('/v1/responses', '/codex/responses'):
             body = json.loads(raw or '{}')
+            inp = body.get('input')
+            if 'instructions' not in body and isinstance(inp, list) and inp and inp[0].get('role') == 'developer':
+                # Instructions sent as the leading developer message: log and handle them as before.
+                body = {**body, 'instructions': ''.join(c.get('text', '') for c in inp[0].get('content') or []), 'input': inp[1:], 'instructions_as_developer': True}
             self.record({'body': body, 'acct': self.headers.get('chatgpt-account-id', ''), 'originator': self.headers.get('originator', '')})
             if u.path == '/codex/responses' and 'TRIGGER_429' in text_of(body.get('input'))[0]:
                 return self.send_json(429, {'error': {'type': 'usage_limit_reached', 'message': 'The usage limit has been reached', 'plan_type': 'free', 'resets_in_seconds': 5 * 86400}})

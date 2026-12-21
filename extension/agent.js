@@ -3,13 +3,24 @@
 // Actions that can't be undone wait for the user's approval.
 
 import { observePage, performAction, installDialogStub, describeTarget } from './pagetools.js';
-import { askReason } from './policy.js';
+import { askReason, requested } from './policy.js';
+import { nowText } from './prompts.js';
 
 export const MAX_STEPS = 30;
 const RISKY_RE = /\b(buy( now)?|purchase|pay( now)?|place (your |my )?order|complete (order|purchase|booking)|submit|send|post|publish|delete|confirm|unsubscribe|cancel (my |your )?(subscription|order|account|membership|plan|booking)|transfer|book( now)?|reserve|sign up|register|create account|save changes|deactivate|close account)\b/i;
+const SAFE_RE = /^\W*(search|find|go|look up|filter|apply filters?|show (results|flights|hotels|deals)|see (results|availability|prices)|check (availability|prices)|explore|update (results|search))\W*$/i;
 const NAV_ACTIONS = new Set(['click', 'click_at', 'navigate', 'back', 'press', 'type']);
 
-const sleep = ms => new Promise(r => setTimeout(r, ms));
+// The running task's Stop signal: every wait ends as soon as the user presses Stop.
+let stopSignal = null;
+const sleep = ms => new Promise(r => {
+  const sig = stopSignal;
+  const early = () => { clearTimeout(t); r(); };
+  const t = setTimeout(() => { sig?.removeEventListener('abort', early); r(); }, ms);
+  sig?.addEventListener('abort', early, { once: true });
+});
+// Resolves with p, or with undefined as soon as Stop is pressed.
+const orStop = p => !stopSignal ? p : Promise.race([p, new Promise(r => stopSignal.aborted ? r() : stopSignal.addEventListener('abort', () => r(), { once: true }))]);
 let lastScale = 1; // screenshot pixels -> page CSS pixels
 
 async function inTab(tabId, func, args = [], world = 'ISOLATED') {
@@ -19,6 +30,47 @@ async function inTab(tabId, func, args = [], world = 'ISOLATED') {
 
 // Wait for the tab to finish loading after an action that may navigate, then
 // until the page stops changing (instead of fixed delays).
+// Sign-in pages of the big "Sign in with …" providers.
+const AUTH_RE = /^https:\/\/(accounts\.google\.com|appleid\.apple\.com|login\.microsoftonline\.com|login\.live\.com|github\.com\/login|(www\.|m\.)?facebook\.com\/(v[\d.]+\/)?dialog\/oauth)/i;
+
+// Notice a tab the page opens during an action (target=_blank, window.open).
+// If it has an ordinary web address, close it and hand back that address.
+// A sign-in popup ("Sign in with Google") is different: it has to stay a popup
+// so it can hand the sign-in back to the page, so it's handed back as w.popup.
+function watchNewTab(openerId) {
+  const made = [];
+  const onCreated = t => { if (t.openerTabId === openerId) made.push(t.id); };
+  chrome.tabs.onCreated.addListener(onCreated);
+  // A window.open() popup may not name its opener, so also catch new popup windows.
+  const popups = [];
+  const onWindow = win => { if (win.type === 'popup') popups.push(win.id); };
+  chrome.windows.onCreated.addListener(onWindow, { windowTypes: ['popup'] });
+  const w = {
+    url: '',
+    popup: null,
+    async stop() {
+      await sleep(400);
+      chrome.tabs.onCreated.removeListener(onCreated);
+      chrome.windows.onCreated.removeListener(onWindow);
+      for (const wid of popups) {
+        const [t] = await chrome.tabs.query({ windowId: wid }).catch(() => []);
+        if (t && !made.includes(t.id)) made.push(t.id);
+      }
+      for (const id of made) {
+        let t = await chrome.tabs.get(id).catch(() => null);
+        for (let i = 0; i < 10 && t && !/^https?:/.test(t.pendingUrl || t.url || ''); i++) {
+          await sleep(100); t = await chrome.tabs.get(id).catch(() => null);
+        }
+        const url = t && (t.pendingUrl || t.url || '');
+        const win = t && await chrome.windows.get(t.windowId).catch(() => null);
+        if (!w.popup && !w.url && t && (win?.type === 'popup' || AUTH_RE.test(url))) { w.popup = id; continue; }
+        if (!w.url && /^https?:/.test(url)) { w.url = url; await chrome.tabs.remove(id).catch(() => {}); }
+      }
+    },
+  };
+  return w;
+}
+
 async function settle(tabId, beforeUrl) {
   await sleep(150);
   const t0 = Date.now();
@@ -26,10 +78,10 @@ async function settle(tabId, beforeUrl) {
     const tab = await chrome.tabs.get(tabId).catch(() => null);
     if (!tab) throw new Error('The tab was closed.');
     if (tab.status === 'complete') break;
-    if (Date.now() - t0 > 15000) break;
+    if (Date.now() - t0 > 15000 || stopSignal?.aborted) break;
     await sleep(150);
   }
-  await inTab(tabId, domQuiet, [300, 2500]).catch(() => sleep(400));
+  if (!stopSignal?.aborted) await orStop(inTab(tabId, domQuiet, [300, 2500]).catch(() => sleep(400)));
   return (await chrome.tabs.get(tabId)).url;
 }
 
@@ -95,9 +147,17 @@ function pageReport(obs) {
 
 // Parts that stay the same between steps come first, so the model provider
 // can reuse its cache of them.
-function buildPrompt(task, history, obs, step) {
+// Another tab's visible text, for read_tab (runs in that tab).
+function readTabText(max) {
+  const t = (document.body?.innerText || '').replace(/\n{3,}/g, '\n\n').trim();
+  return { title: document.title, url: location.href, text: t.slice(0, max) };
+}
+
+function buildPrompt(task, history, obs, step, tabs = '') {
   return [
     `TASK: ${task}`,
+    `NOW: ${nowText()}`,
+    ...(tabs ? ['', 'OTHER OPEN TABS (use read_tab / switch_tab with the number only if the task needs them):', tabs] : []),
     '',
     'DONE SO FAR:',
     history.length ? history.slice(-25).join('\n') : '(nothing yet)',
@@ -135,7 +195,7 @@ function parseDecision(text) {
 }
 
 // One model call over the shared "llm" port. Resolves with the full text.
-function callModel(text, image, signal) {
+function callModel(text, image, signal, onBusy) {
   return new Promise((resolve, reject) => {
     const port = chrome.runtime.connect({ name: 'llm' });
     let out = '';
@@ -143,6 +203,7 @@ function callModel(text, image, signal) {
     signal.addEventListener('abort', onAbort, { once: true });
     port.onMessage.addListener(m => {
       if (m.type === 'delta') out += m.text;
+      else if (m.type === 'busy') onBusy?.();
       else if (m.type === 'done') { signal.removeEventListener('abort', onAbort); port.disconnect(); resolve(out); }
       else if (m.type === 'error') { signal.removeEventListener('abort', onAbort); port.disconnect(); const e = new Error(m.message); e.code = m.code; reject(e); }
     });
@@ -156,6 +217,9 @@ async function riskyTarget(tabId, a, fallback) {
   const t = a.id != null && (a.type === 'click' || a.type === 'type' || a.type === 'press')
     ? await inTab(tabId, describeTarget, [a.id]).catch(() => null) : null;
   const label = (t && t.text) || fallback;
+  // Searching, filtering and checking availability never need a question,
+  // even when a site builds its search box as a POST form.
+  if (SAFE_RE.test(label)) return null;
   if (a.risky) return { label };
   if (!t) return null;
   if (a.type === 'click' || (a.type === 'type' && a.enter) || a.type === 'press') {
@@ -177,6 +241,9 @@ function describeAction(a, obs) {
     case 'select': return `choose “${a.option}” in ${name}`;
     case 'check': return `${a.checked === false ? 'uncheck' : 'check'} ${name}`;
     case 'navigate': return `go to ${a.url}`;
+    case 'switch_tab': return `work in tab ${a.tab}`;
+    case 'read_tab': return `read tab ${a.tab}`;
+    case 'open_tab': return `open ${a.url} in a new background tab`;
     case 'press': return `press ${a.key}`;
     default: return a.type;
   }
@@ -184,7 +251,12 @@ function describeAction(a, obs) {
 
 // "May I submit the order?" style questions: the panel shows Yes / No buttons for these.
 export function isPermissionQuestion(q = '') {
-  return /\?\s*(\(yes\/no\))?\s*$/i.test(q.trim()) && !/^\W*(which|what|where|when|who|how)\b/i.test(q.trim()) && /\b(would you like me to|should i|do you want me to|do you approve|shall i|may i|can i|ok to|okay to|want me to|confirm|go ahead|proceed)\b/i.test(q);
+  // Judge only the last sentence: "No order was placed. If you want a real order, what ZIP code should I search in?"
+  // is not a yes/no question, even though it contains "should I".
+  const last = (String(q).trim().match(/[^.!?\n]*[.!?]*\s*$/) || [''])[0].trim();
+  if (!/\?\s*(\(yes\/no\))?\s*$/i.test(last)) return false;
+  if (/\b(which|what|where|when|who|whose|how|or)\b/i.test(last.replace(/\b(would you like|do you want|or not)\b/gi, ''))) return false;
+  return /\b(would you like me to|should i|do you want me to|do you approve|shall i|may i|can i|ok to|okay to|want me to|confirm|go ahead|proceed)\b/i.test(last);
 }
 
 // A yes/no permission question answered with a plain yes.
@@ -195,8 +267,19 @@ function approvesAction(question, answer) {
   return asked && yes && !but;
 }
 
+// "Place the $19.50 order?" when the user already said "order me a pizza": the model is asking
+// to confirm a final step the user asked for. Don't bother them; the Approve button still
+// appears before anything that pays, sends or can't be undone (policy.js decides that).
+const FINAL_Q = /^\W*((would you like me to|should i|shall i|do you want me to|want me to|ok to|okay to|ready to)\s+)?(go ahead and\s+)?(place|submit|send|book|reserve|confirm|complete|order|buy|purchase|post|finish|sign up|register)\b/i;
+export function needlessConfirm(question, userWords) {
+  const q = String(question || '').trim();
+  if (!/\?\s*$/.test(q) || /\b(which|what|where|when|who|how many|how much)\b/i.test(q)) return false;
+  if (!FINAL_Q.test(q) || /\b(delete|remove|erase|account)\b/i.test(q)) return false;   // deleting keeps its chat question
+  return requested(userWords, q, null);
+}
+
 // ui: { thought(text), step(text, ok, note), approve(text) -> 'allow'|'skip'|'stop', ask(text) -> answer|null, done(text), status(text) }
-export async function runAgent({ task, tabId, ui, signal, screenshots = true, autonomy = 'smart' }) {
+export async function runAgent({ task, tabId, ui, signal, screenshots = true, autonomy = 'smart', otherTabs = async () => '' }) {
   let lastTyped = '';   // shown on the approval card before something is sent
   let userWords = task; // the request plus the user's answers: what counts as "asked for"
   const history = [];
@@ -205,18 +288,34 @@ export async function runAgent({ task, tabId, ui, signal, screenshots = true, au
   let approvedUntil = 0;   // a yes in chat approves the next final action until this step
   let lastObs = null;
   let parseFailures = 0;
+  let nudges = 0;          // times we sent a needless "Place the order?" back to the model
+  stopSignal = signal;
+  const cameFrom = [];     // tabs we left for another one (switch_tab, open_tab, a sign-in popup)
   for (let step = 1; step <= MAX_STEPS; step++) {
     if (signal.aborted) return { stopped: true };
+    if (cameFrom.length && !(await chrome.tabs.get(tabId).catch(() => null))) {
+      // The tab we were working in closed (a sign-in window closes itself when it's done):
+      // carry on in the tab we came from.
+      let back = null;
+      while (cameFrom.length && !back) back = await chrome.tabs.get(cameFrom.pop()).catch(() => null);
+      if (back) {
+        tabId = back.id;
+        await settle(tabId, '').catch(() => {});
+        history.push(`${history.length + 1}. That tab closed (a sign-in window closes itself when done); back on “${(back.title || back.url).slice(0, 60)}”.`);
+        ui.step('That tab closed; back on the page', true);
+      }
+    }
     ui.status('Looking at the page…');
     let obs;
     try {
       await inTab(tabId, installDialogStub, [], 'MAIN').catch(() => {});
-      obs = await inTab(tabId, observePage, [{}]);
+      obs = await orStop(inTab(tabId, observePage, [{}]));
+      if (signal.aborted) return { stopped: true };
       if (obs?.copied) ui.step(`Copied to clipboard: ${obs.copied.slice(0, 200)}`, true);
       if (!obs) throw new Error('no result');
     } catch (e) {
       const tab = await chrome.tabs.get(tabId).catch(() => null);
-      if (!tab) { ui.done('The tab was closed, so I stopped.'); return { error: true }; }
+      if (!tab) { ui.done('The tab was closed, so I stopped.'); return { error: true, code: 'tab_closed' }; }
       obs = { url: tab.url, error: /Cannot access|cannot be scripted|chrome:\/\//i.test(e.message) ? 'browser page' : e.message };
     }
     lastObs = obs;
@@ -224,12 +323,14 @@ export async function runAgent({ task, tabId, ui, signal, screenshots = true, au
     // it's likely to help: a new page, after a failure or a position click,
     // and at least every third step.
     const wantShot = screenshots && !obs.error && (obs.url !== shotUrl || needLook || step - shotStep >= 3);
-    const image = wantShot ? await screenshot(tabId) : null;
+    const image = wantShot ? await orStop(screenshot(tabId)) : null;
+    if (signal.aborted) return { stopped: true };
     if (image) { shotUrl = obs.url; shotStep = step; needLook = false; }
     ui.status('Thinking…');
     let decision;
     try {
-      const text = await callModel(buildPrompt(task, history, obs, step) + (screenshots && !image && !obs.error ? '\n(No new screenshot this step: the page is the same one you saw, described above.)' : ''), image, signal);
+      const tabsNow = await otherTabs(tabId).catch(() => '');
+      const text = await callModel(buildPrompt(task, history, obs, step, tabsNow) + (screenshots && !image && !obs.error ? '\n(No new screenshot this step: the page is the same one you saw, described above.)' : ''), image, signal, () => ui.status('OpenAI is busy, retrying…'));
       try { decision = parseDecision(text); } catch (pe) { pe.text = text; throw pe; }
     } catch (e) {
       if (e.name === 'AbortError' || signal.aborted) return { stopped: true };
@@ -246,13 +347,18 @@ export async function runAgent({ task, tabId, ui, signal, screenshots = true, au
           continue;
         }
         ui.done("I lost track of this task. Please try again, or tell me the next step.");
-        return { error: true };
+        return { error: true, code: 'lost' };
       }
       ui.error(e.message || 'Something went wrong.', e.code);
-      return { error: true };
+      return { error: true, code: e.code || 'other' };
     }
     if (decision.thought) ui.thought(decision.thought);
     if (decision.status === 'done' && !decision.actions.length) { ui.done(decision.message || 'Done.'); return { done: true, message: decision.message }; }
+    if (decision.status === 'ask' && !decision.actions.length && nudges < 2 && needlessConfirm(decision.message, userWords)) {
+      nudges++;
+      history.push(`You asked "${decision.message}", but the user already asked for this. Don't ask in chat: do that final action now with "risky": true (the user approves it with one click).`);
+      continue;
+    }
     if (decision.status === 'ask' && !decision.actions.length) {
       const answer = await ui.ask(decision.message || 'How should I continue?');
       if (answer == null || signal.aborted) return { stopped: true };
@@ -285,7 +391,31 @@ export async function runAgent({ task, tabId, ui, signal, screenshots = true, au
       const before = (await chrome.tabs.get(tabId).catch(() => ({}))).url;
       let result;
       try {
-        if (a.type === 'navigate') {
+        if (a.type === 'switch_tab' || a.type === 'read_tab') {
+          const t = await chrome.tabs.get(Number(a.tab)).catch(() => null);
+          if (!t || !/^https?:/.test(t.url || t.pendingUrl || '')) throw new Error('no such web tab');
+          if (t.discarded || t.status === 'unloaded') { await chrome.tabs.reload(t.id).catch(() => {}); await settle(t.id, '').catch(() => {}); }
+          if (a.type === 'read_tab') {
+            const page = await inTab(t.id, readTabText, [6000]).catch(e => ({ error: e.message }));
+            if (page?.error) throw new Error(`couldn't read that tab (${page.error})`);
+            history.push(`Contents of tab ${t.id} “${page.title}” (${page.url}):\n"""${page.text}"""`);
+            result = { ok: true, did: `Read “${(page.title || t.url).slice(0, 60)}”` };
+          } else {
+            // The sidebar belongs to the user's tab, so work there in the background:
+            // the user stays put and keeps the sidebar (progress, Stop, Allow) in view.
+            if (t.id !== tabId) cameFrom.push(tabId);
+            tabId = t.id;
+            result = { ok: true, did: `Working in “${(t.title || t.url).slice(0, 60)}”` };
+          }
+        } else if (a.type === 'open_tab') {
+          if (!/^https?:\/\//i.test(a.url || '')) throw new Error('only http(s) addresses are allowed');
+          const cur = await chrome.tabs.get(tabId).catch(() => null);
+          const t = await chrome.tabs.create({ url: a.url, active: false, ...(cur ? { windowId: cur.windowId, index: cur.index + 1 } : {}) });
+          cameFrom.push(tabId);
+          tabId = t.id;
+          await settle(t.id, '').catch(() => {});
+          result = { ok: true, did: `Opened ${a.url} in a new tab` };
+        } else if (a.type === 'navigate') {
           if (!/^https?:\/\//i.test(a.url || '')) throw new Error('only http(s) addresses are allowed');
           await chrome.tabs.update(tabId, { url: a.url });
           result = { ok: true, did: `Opened ${a.url}` };
@@ -297,15 +427,30 @@ export async function runAgent({ task, tabId, ui, signal, screenshots = true, au
           result = { ok: true, did: `Waited ${Math.min(10, Number(a.seconds) || 1)}s` };
         } else {
           const known = obs?.elements?.find(e => String(e.id) === String(a.id));
-          result = await inTab(tabId, performAction, [{ ...a, _label: known?.label, _scale: lastScale }]);
+          const spawned = watchNewTab(tabId);
+          try { result = await orStop(inTab(tabId, performAction, [{ ...a, _label: known?.label, _scale: lastScale }])); }
+          finally { await spawned.stop(); }
+          // A link that opens a new tab: load it in this tab instead, so the user
+          // keeps watching the work with the sidebar beside it.
+          if (result?.ok && spawned.popup) {
+            cameFrom.push(tabId);
+            tabId = spawned.popup;
+            await settle(tabId, '').catch(() => {});
+            result.note = [result.note, 'a sign-in window opened; you are now working in it, and you go back to the page when it closes'].filter(Boolean).join('; ');
+          } else if (result?.ok && spawned.url) {
+            await chrome.tabs.update(tabId, { url: spawned.url });
+            result.note = [result.note, 'it opened in a new tab, so it was loaded in this tab instead'].filter(Boolean).join('; ');
+          }
         }
       } catch (e) {
         result = { ok: false, error: (e.message || String(e)).replace(/^Error: /, '') };
       }
+      if (signal.aborted && !result) return { stopped: true };
       if (!result) result = { ok: false, error: 'no result from the page' };
       if (result.ok && a.type === 'type' && String(a.text || '').length > 15) lastTyped = String(a.text);
       let after = before;
       if (result.ok && NAV_ACTIONS.has(a.type)) after = await settle(tabId, before).catch(() => before);
+      if (signal.aborted) { if (a.type !== 'wait') ui.step(result.ok ? result.did : `Couldn't ${label}`, result.ok); return { stopped: true }; }
       const changed = after && after !== before;
       const line = result.ok
         ? `${result.did}${result.note ? ` (${result.note})` : ''}${changed ? ` → page is now ${after}` : ''}`

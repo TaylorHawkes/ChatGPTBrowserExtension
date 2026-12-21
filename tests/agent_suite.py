@@ -111,7 +111,7 @@ def run_one(t):
                 continue
         time.sleep(0.5)
     tab = R.sw.evaluate('id => chrome.tabs.get(id).then(t => t.url).catch(() => "")', tid)
-    r = {'final': card.locator('.body').inner_text(), 'steps': card.locator('.task-steps li').all_inner_texts(),
+    r = {'final': card.locator(':scope > .body').inner_text(), 'steps': card.locator('.task-steps li').all_inner_texts(),
          'gates': gates, 'asks': asks, 'url': tab, 'status': card.locator('.task-status').inner_text(), 'seconds': round(time.time() - t0),
          'usage': R.sw.evaluate('() => __cbeTest.usage()')}
     r['page'] = None

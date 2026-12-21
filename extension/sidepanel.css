@@ -15,11 +15,13 @@ body { margin: 0; display: flex; flex-direction: column; background: var(--bg); 
 button { font: inherit; color: inherit; }
 [hidden] { display: none !important; }
 
-.top { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.top { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--line); }
 .logo { width: 22px; height: 22px; border-radius: 6px; }
 .title { font-weight: 650; flex: 1; }
 .icon { border: 0; background: none; padding: 6px; border-radius: 8px; cursor: pointer; color: var(--muted); display: grid; }
 .icon:hover { background: var(--soft); color: var(--ink); }
+.new-chat { border: 1px solid var(--line); background: none; border-radius: 999px; padding: 3px 10px; font: inherit; font-size: .8em; color: var(--muted); cursor: pointer; }
+.new-chat:hover { background: var(--soft); color: var(--ink); }
 .icon svg, .send svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
 #log { flex: 1; overflow-y: auto; padding: 14px 12px 6px; }
@@ -43,7 +45,7 @@ button { font: inherit; color: inherit; }
 .pulse { animation: pulse 1.6s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: .45; } }
 .note { color: var(--muted); font-size: .88em; margin: 0 0 8px; }
-.tools { display: flex; gap: 6px; margin-top: 2px; }
+.tools { display: flex; gap: 2px; margin-top: 4px; align-items: center; }
 .tools button { border: 0; background: none; color: var(--muted); font-size: .85em; padding: 2px 6px; border-radius: 6px; cursor: pointer; }
 .tools button:hover { background: var(--soft); color: var(--ink); }
 
@@ -96,7 +98,14 @@ textarea { flex: 1; border: 0; resize: none; outline: none; background: none; co
 .mode { border: 0; background: none; border-radius: 999px; padding: 3px 12px; font-size: .84em; cursor: pointer; color: var(--muted); }
 .mode.on { background: var(--bg); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.12); font-weight: 600; }
 .beta { font-size: .72em; color: var(--accent); font-weight: 600; margin-left: 2px; }
-.task { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: var(--soft); }
+.task { padding: 0; }
+.task .task-steps { background: var(--soft); border-radius: 10px; padding: 8px 12px 8px 30px; }
+.task-live { display: flex; align-items: center; gap: 8px; font-size: .9em; color: var(--muted); padding: 2px 0; }
+.live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); animation: pulse 1.2s ease-in-out infinite; flex: none; }
+@keyframes pulse { 0%, 100% { opacity: .3 } 50% { opacity: 1 } }
+.shimmer { background: linear-gradient(90deg, var(--muted) 35%, var(--ink) 50%, var(--muted) 65%); background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: shimmer 2s linear infinite; }
+@keyframes shimmer { from { background-position: 100% 0 } to { background-position: -100% 0 } }
+.fb-menu .menu-note { margin: 4px 10px 6px; font-size: .8em; color: var(--muted); }
 .task-head { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: .9em; position: sticky; top: -14px; z-index: 1; background: var(--soft); margin: -10px -12px 0; padding: 10px 12px 6px; border-radius: 12px 12px 0 0; }
 .task-time { font-weight: 400; color: var(--muted); }
 .spin { width: 12px; height: 12px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
@@ -106,20 +115,32 @@ textarea { flex: 1; border: 0; resize: none; outline: none; background: none; co
 .task-steps li.thought { counter-increment: list-item 0; color: var(--muted); list-style: none; margin-left: -20px; font-style: italic; }
 .task-steps li.ok::marker { color: var(--accent); }
 .task-steps li.bad { color: #d93025; }
-.approve, .ask { border: 1px solid var(--accent); background: var(--bg); border-radius: 10px; padding: 10px; margin: 8px 0; }
+.approve { border: 1px solid var(--accent); background: var(--bg); border-radius: 10px; padding: 10px; margin: 8px 0; }
+/* A question reads like any other message from ChatGPT; the answer appears right under it. */
+.ask { margin: 8px 0 14px; }
+.ask > :first-child { margin-top: 0; }
+.ask > :last-child { margin-bottom: 0; }
+.task-slot .msg.user { margin: 0 0 14px; }
 .approve p { margin: 0 0 4px; }
 .ask .yesno { display: flex; gap: 8px; margin-top: 8px; }
-.ask.answered { border-color: var(--line); opacity: .75; }
-.task .body:not(:empty) { margin-top: 8px; border-top: 1px solid var(--line); padding-top: 8px; }
+.task .body:not(:empty) { margin-top: 2px; }
 .err { color: #d93025; }
-.answer-instead { margin-left: auto; font-size: .8em; font-weight: 400; }
 .stats-ask { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin: 0 0 8px; background: var(--soft); font-size: 12.5px; }
 .stats-ask p { margin: 0 0 8px; line-height: 1.45; }
 .stats-ask .btn { font-size: 12.5px; }
 
 /* Feedback: thumbs, report box, feedback form */
-.tools .thumb { font-size: .95em; padding: 2px 5px; }
-.tools .thumb.on { color: var(--accent); background: var(--soft); }
+.tools .ib { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border-radius: 8px; }
+.tools .ib svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.tools .ib.on { color: var(--ink); }
+.tools .ib:disabled { cursor: default; }
+.fb-wrap { position: relative; display: inline-flex; }
+.fb-menu { position: absolute; top: 30px; left: 0; z-index: 5; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 6px 20px rgba(0,0,0,.12); padding: 4px; min-width: 150px; }
+.tools .fb-menu button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 10px; font-size: .88em; color: var(--ink); border-radius: 8px; text-align: left; }
+.fb-menu svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+/* Like ChatGPT: the newest answer keeps its buttons; older ones show them on hover. */
+.msg.assistant .tools { opacity: .75; }   /* always shown under answers, just quiet */
+.msg.assistant .tools:hover, .msg.assistant .tools:focus-within { opacity: 1; }
 .tools .thanks { color: var(--muted); font-size: .82em; align-self: center; }
 .report-link { border: 0; background: none; color: var(--muted); font-size: .82em; padding: 2px 0; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
 .report { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin: 8px 0 0; background: var(--soft); font-size: 12.5px; }

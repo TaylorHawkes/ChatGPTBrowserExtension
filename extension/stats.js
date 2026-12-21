@@ -11,15 +11,18 @@ const ENDPOINT = 'https://chatgptbrowserextension.com/api/e';
 // Allowed values for each property. Numbers are clamped; anything else is dropped.
 const ALLOWED = {
   method: ['chatgpt', 'free', 'apikey'],
+  hint: ['yes', 'no'],
   rating: ['up', 'down'],
   kind: ['task', 'answer'],
-  code: ['denied', 'permission', 'state', 'network', 'not_eligible', 'expired', 'signed_out', 'unauthorized',
+  code: ['closed', 'tab_closed', 'lost', 'crash', 'denied', 'permission', 'state', 'network', 'not_eligible', 'expired', 'signed_out', 'unauthorized',
          'rate_limit', 'no_permission', 'bad_request', 'server', 'other'],
-  via: ['typed', 'quick', 'menu', 'routed', 'forced'],
+  via: ['typed', 'quick', 'menu', 'routed', 'forced', 'retry'],
   result: ['ok', 'error'],
   outcome: ['done', 'stopped', 'error', 'exhausted'],
   choice: ['yes', 'no', 'shown', 'later'],
   which: ['stats', 'share', 'rate', 'settings', 'jfdi'],
+  // The OpenAI sign-in page someone was on (page name only), to see where sign-ins stall.
+  step: ['log-in', 'create-account', 'email-verification', 'about-you', 'add-phone', 'phone-verification', 'choose-an-account', 'consent', 'authorize', 'error', 'other'],
 };
 const NUMBERS = { tabs: 10, steps: 99, secs: 3600, approvals: 50, allowed: 50, skipped: 50, days: 3650 };
 
