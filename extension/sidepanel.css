@@ -156,3 +156,16 @@ textarea { flex: 1; border: 0; resize: none; outline: none; background: none; co
 
 .approve .draft { margin: 6px 0; padding: 6px 10px; border-left: 3px solid var(--line); background: var(--bg); white-space: pre-wrap; font-size: .92em; }
 .approve .jfdi { display: flex; align-items: center; gap: 6px; margin: 6px 0; cursor: pointer; }
+
+/* Rating ask: inline under the task that just got a thumbs-up */
+.rate-card { margin: 10px 0 4px; padding: 14px 16px 14px; border: 1px solid var(--line); border-radius: 16px; background: linear-gradient(180deg, color-mix(in srgb, #f5b301 9%, var(--bg)), var(--bg)); animation: rate-in .28s ease-out; }
+.rate-card.bye { opacity: 0; transform: translateY(-4px); transition: opacity .2s, transform .2s; }
+.rate-stars { display: flex; gap: 3px; margin-bottom: 8px; }
+.rate-stars svg { width: 18px; height: 18px; fill: #f5b301; }
+.rate-title { margin: 0 0 2px; font-weight: 650; font-size: 1em; }
+.rate-text { margin: 0 0 12px; color: var(--muted); font-size: .9em; line-height: 1.45; }
+.rate-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.rate-yes { display: inline-flex; align-items: center; gap: 6px; }
+.rate-yes svg { width: 14px; height: 14px; fill: #f5b301; }
+@keyframes rate-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .rate-card { animation: none; } .rate-card.bye { transition: none; } }

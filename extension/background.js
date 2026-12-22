@@ -13,6 +13,8 @@ chrome.tabs.onRemoved.addListener(tabId => { authTabClosed(tabId); });
 
 // ---- Install / startup ----
 chrome.runtime.onInstalled.addListener(async ({ reason }) => {
+  // Installs from before installedAt existed start counting from this update.
+  if (reason === 'update') chrome.storage.local.get('installedAt').then(({ installedAt }) => { if (!installedAt) chrome.storage.local.set({ installedAt: Date.now() }); });
   if (reason === 'install') {
     chrome.storage.local.set({ installedAt: Date.now() });
     // Open the welcome page on our website (counted like any site visit), which hands the tab

@@ -4,7 +4,7 @@
 import { extractPage } from './pagetools.js';
 import { isFreePlan, planLabel } from './auth.js';
 import { runAgent } from './agent.js';
-import { track, setOptIn, sendReport, sharesTasks, mayPrompt, notePrompt, siteOf } from './stats.js';
+import { track, setOptIn, sendReport, sharesTasks, mayPrompt, notePrompt, siteOf, noteUse, helpAskDue, rateAskDue, noteRateAsk } from './stats.js';
 
 const $ = id => document.getElementById(id);
 const log = $('log'), input = $('input'), contextEl = $('context'), quick = $('quick');
@@ -32,7 +32,7 @@ let waiting = null;         // pending {resolve} for an agent question or approv
 // Typing works from the first moment; a message sent before startup finishes waits for it.
 let ready;
 const readyP = new Promise(r => { ready = r; });
-$('composer').onsubmit = e => { e.preventDefault(); send(input.value); };
+$('composer').onsubmit = e => { e.preventDefault(); $('statsAsk').hidden = true; send(input.value); };
 input.addEventListener('keydown', e => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(input.value); }
 });
@@ -72,7 +72,6 @@ function applyFont() {
 async function renderAccount() {
   const { account, apiKey, welcomed, statsOptIn } = await chrome.storage.local.get(['account', 'apiKey', 'welcomed', 'statsOptIn']);
   const signedIn = !!(account || apiKey);
-  // The counts question is shown after the first good answer or finished task (see goodMoment).
   if (!signedIn || statsOptIn !== undefined) $('statsAsk').hidden = true;
   $('signedOut').hidden = signedIn;
   $('composerWrap').hidden = !signedIn;
@@ -111,10 +110,9 @@ function bind() {
   $('useKey').onclick = () => chrome.runtime.openOptionsPage();
   $('settings').onclick = () => chrome.runtime.openOptionsPage();
   $('welcomeOk').onclick = () => { chrome.storage.local.set({ welcomed: true }); $('welcome').hidden = true; };
-  $('statsYes').onclick = async () => { await chrome.storage.local.set({ shareTasks: true }); await setOptIn(true); $('statsAsk').hidden = true; track('prompt', { which: 'stats', choice: 'yes' }); };
-  $('statsNo').onclick = async () => { await chrome.storage.local.set({ shareTasks: false }); await setOptIn(false); $('statsAsk').hidden = true; };
-  $('shareYes').onclick = async () => { await chrome.storage.local.set({ shareTasks: true }); $('shareAsk').hidden = true; track('prompt', { which: 'share', choice: 'yes' }); };
-  $('shareNo').onclick = async () => { await chrome.storage.local.set({ shareTasks: false }); $('shareAsk').hidden = true; track('prompt', { which: 'share', choice: 'no' }); };
+  // "Help improve" card: Yes turns on counts + task reports; "Not now" just closes it (it's never shown again; Settings has the switch).
+  $('statsYes').onclick = async () => { await chrome.storage.local.set({ shareTasks: true }); await setOptIn(true); $('statsAsk').hidden = true; track('prompt', { which: 'help', choice: 'yes' }); };
+  $('statsNo').onclick = () => { $('statsAsk').hidden = true; };
   $('fbCancel').onclick = () => { $('feedback').hidden = true; };
   $('fbForm').onsubmit = async e => {
     e.preventDefault();
@@ -407,7 +405,7 @@ async function send(raw) {
     } else if (m.type === 'done') {
       cancelAnimationFrame(frame);
       track('answer', { result: 'ok' });
-      goodMoment(1);
+      noteUse();
       finishAnswer(out, answer, pagesNow);
     } else if (m.type === 'error') {
       cancelAnimationFrame(frame);
@@ -561,6 +559,7 @@ function thumbs(bar, info) {
     chosen(up, down);
     const base = info(), share = await sharesTasks();
     sendReport({ kind: base.kind, rating: 'up', outcome: base.outcome || '', ...(share ? { task: base.task, site: await currentSite() } : {}) });
+    if (base.kind === 'task' && base.outcome === 'done' && $('statsAsk').hidden && await rateAskDue()) rateCard(bar);
   };
   down.onclick = () => {
     chosen(down, up);
@@ -630,42 +629,30 @@ function errorCard(m, q) {
   };
 }
 
-// ---- Rating ask: once after things went well (a finished task counts 3, a good answer 1).
-// "Not now" asks once more two weeks later; after that, or after "Rate it", never again.
+// ---- Rating ask: shown inline right under a finished task the person just gave a thumbs-up,
+// only for people who clearly use it (rateAskDue in stats.js). "Not now" tries once more 60+ days later.
 const REVIEWS = 'https://chromewebstore.google.com/detail/chatgpt-browser-extension/nhddlbkakdlmkogdnmbadepphblklknl/reviews';
-const RATE_AFTER = 4, RATE_AGAIN_DAYS = 14;
-// The "Enjoying it? Rate it" card is switched off for now (Taylor, Dec 2026). Flip to turn it back on.
-const ASK_FOR_RATING = false;
-// The "share the tasks you ask it to do?" question is switched off for now too (Taylor, Dec 2026).
-const ASK_TO_SHARE_TASKS = false;
-// The "Help improve the extension? Share anonymous usage counts" question is off too (Taylor, Dec 2026).
-// Counts can still be turned on in Settings.
-const ASK_FOR_STATS = false;
-async function goodMoment(points) {
-  // First good moment: ask about anonymous counts (shown at most twice, never on the same day as another ask).
-  const { statsOptIn } = await chrome.storage.local.get('statsOptIn');
-  if (statsOptIn === undefined) {
-    if (ASK_FOR_STATS && $('statsAsk').hidden && $('shareAsk').hidden && $('rateAsk').hidden && await mayPrompt('stats')) { $('statsAsk').hidden = false; notePrompt('stats'); }
-    return;
-  }
-  if (!ASK_FOR_RATING) return;
-  const { rate = { good: 0, state: 'new' } } = await chrome.storage.local.get('rate');
-  if (rate.state === 'done' || rate.state === 'never') return;
-  rate.good += points;
-  const due = rate.good >= RATE_AFTER && (rate.state === 'new' || Date.now() - (rate.at || 0) > RATE_AGAIN_DAYS * 864e5);
-  await chrome.storage.local.set({ rate });
-  if (due && $('statsAsk').hidden && $('shareAsk').hidden && await mayPrompt('rate')) { $('rateAsk').hidden = false; notePrompt('rate'); track('prompt', { which: 'rate', choice: 'shown' }); }
+const STAR = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.8l2.85 5.78 6.38.93-4.62 4.5 1.09 6.35L12 17.36l-5.7 3 1.09-6.35-4.62-4.5 6.38-.93z"/></svg>';
+function rateCard(bar) {
+  const card = document.createElement('div');
+  card.className = 'rate-card';
+  card.innerHTML = `<div class="rate-stars">${STAR.repeat(5)}</div>
+    <p class="rate-title">Glad it helped!</p>
+    <p class="rate-text">Would you rate ChatGPT Browser Extension in the Chrome Web Store? It takes a few seconds and helps other people find it.</p>
+    <div class="rate-row"><button type="button" class="btn primary rate-yes">${STAR}<span>Rate it</span></button><button type="button" class="btn rate-no">Not now</button></div>`;
+  const close = () => { card.classList.add('bye'); setTimeout(() => card.remove(), 220); };
+  card.querySelector('.rate-yes').onclick = () => {
+    window.open(REVIEWS, '_blank');
+    noteRateAsk('yes'); track('prompt', { which: 'rate', choice: 'yes' });
+    card.innerHTML = '<p class="rate-title">Thank you!</p><p class="rate-text">That really helps a small project like this one.</p>';
+    setTimeout(close, 2600);
+  };
+  card.querySelector('.rate-no').onclick = () => { noteRateAsk('later'); track('prompt', { which: 'rate', choice: 'later' }); close(); };
+  bar.after(card);
+  noteRateAsk('shown'); notePrompt('rate'); track('prompt', { which: 'rate', choice: 'shown' });
+  card.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 }
-async function rateChoice(yes) {
-  const { rate = { good: 0, state: 'new' } } = await chrome.storage.local.get('rate');
-  $('rateAsk').hidden = true;
-  track('prompt', { which: 'rate', choice: yes ? 'yes' : rate.state === 'later' ? 'no' : 'later' });
-  if (yes) { rate.state = 'done'; window.open(REVIEWS, '_blank'); }
-  else { rate.state = rate.state === 'later' ? 'never' : 'later'; rate.at = Date.now(); rate.good = 0; }
-  await chrome.storage.local.set({ rate });
-}
-$('rateYes').onclick = () => rateChoice(true);
-$('rateNo').onclick = () => rateChoice(false);
+
 
 function notice(msg, label) {
   const c = document.createElement('div');
@@ -734,6 +721,7 @@ async function doTask(task, opts = {}) {
   const timeEl = card.querySelector('.task-time');
   const took = () => { const s = Math.round((Date.now() - tally.t0) / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
   let final = '';
+  const asks = [], checks = [];   // its questions and approval requests, for the task report
   const ui = {
     status: t => { statusEl.textContent = t; now(t, /^(Looking at the page|Thinking)/.test(t)); },
     thought: t => addStep(t, 'thought'),
@@ -750,6 +738,7 @@ async function doTask(task, opts = {}) {
         unrequested: "You didn't ask for this step. Check the page first.",
       }[info.reason] || 'This may not be undoable. Check the page first.';
       box.append(text('p', `ChatGPT wants to ${label}.`), text('p', why, 'small'));
+      const check = checks.push(label) - 1;
       if (info.draft) box.append(text('blockquote', info.draft.slice(0, 600), 'draft'));
       const row = document.createElement('div');
       // "Just do it" from here on (never offered for payments, which always ask).
@@ -766,6 +755,7 @@ async function doTask(task, opts = {}) {
         const b = text('button', l, cls);
         b.onclick = async () => {
           box.remove(); waiting = null;
+          checks[check] = `${label}: ${k}`;
           if (k === 'allow') tally.allowed++; else if (k === 'skip') tally.skipped++;
           if (jfdi?.checked) {
             settings.autonomy = 'jfdi';
@@ -783,6 +773,7 @@ async function doTask(task, opts = {}) {
       scroll();
     }),
     ask: q => new Promise(resolve => {
+      asks.push(q);
       statusEl.textContent = 'Waiting for your answer'; now('Waiting for your answer');
       const box = document.createElement('div');
       box.className = 'ask';
@@ -835,7 +826,8 @@ async function doTask(task, opts = {}) {
     if (res.stopped && !final) ui.done('Stopped.');
     const outcome = res.done ? 'done' : res.stopped ? 'stopped' : res.exhausted ? 'exhausted' : 'error';
     const info = () => ({ kind: 'task', outcome, task: opts.original || task, n: tally.steps, secs: (Date.now() - tally.t0) / 1000,
-      steps: [...steps.querySelectorAll('li:not(.thought)')].map(li => li.textContent) });
+      steps: [...steps.querySelectorAll('li:not(.thought)')].map(li => li.textContent),
+      final: final || '', asks: asks.slice(), checks: checks.slice() });
     {
       if (res.done && !final) ui.done('Done.');
       const bar = document.createElement('div');
@@ -864,10 +856,10 @@ async function doTask(task, opts = {}) {
       card.append(bar);
       if (await sharesTasks()) sendReport({ ...info(), auto: true, site: await currentSite() });
     }
+    await noteUse({ taskDone: !!res.done, outcome });
     if (res.done) {
-      goodMoment(3);
-      const { statsOptIn, shareTasks } = await chrome.storage.local.get(['statsOptIn', 'shareTasks']);
-      if (ASK_TO_SHARE_TASKS && statsOptIn === true && shareTasks === undefined && $('rateAsk').hidden && await mayPrompt('share')) { $('shareAsk').hidden = false; notePrompt('share'); track('prompt', { which: 'share', choice: 'shown' }); }
+      // Once ever, right after a task that worked, for people who clearly use it.
+      if (await helpAskDue()) { $('statsAsk').hidden = false; notePrompt('help'); track('prompt', { which: 'help', choice: 'shown' }); }
     }
     messages.push({ role: 'assistant', text: final || statusEl.textContent });
     save();

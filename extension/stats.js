@@ -20,7 +20,7 @@ const ALLOWED = {
   result: ['ok', 'error'],
   outcome: ['done', 'stopped', 'error', 'exhausted'],
   choice: ['yes', 'no', 'shown', 'later'],
-  which: ['stats', 'share', 'rate', 'settings', 'jfdi'],
+  which: ['stats', 'share', 'rate', 'settings', 'jfdi', 'help'],
   // The OpenAI sign-in page someone was on (page name only), to see where sign-ins stall.
   step: ['log-in', 'create-account', 'email-verification', 'about-you', 'add-phone', 'phone-verification', 'choose-an-account', 'consent', 'authorize', 'error', 'other'],
 };
@@ -102,6 +102,13 @@ export function cleanStep(s = '') {
     .slice(0, 160);
 }
 
+// Emails, phone numbers and long digit runs (card, account or order numbers) come out of
+// anything sent in a report: requests, the agent's last message, its questions.
+export function redact(s = '') {
+  return String(s)
+    .replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, '[email]')
+    .replace(/\+?\d[\d ().-]{7,}\d/g, m => (m.replace(/\D/g, '').length >= 8 && !/^\d{4}-\d{2}-\d{2}$/.test(m) ? '[number]' : m));
+}
 export function siteOf(url) {
   try { const u = new URL(url); return /^https?:$/.test(u.protocol) ? u.hostname : ''; } catch { return ''; }
 }
@@ -114,10 +121,56 @@ export async function sendReport(r) {
   try {
     const { installId, statsOptIn } = await chrome.storage.local.get(['installId', 'statsOptIn']);
     const body = { ...r, v: chrome.runtime.getManifest().version, id: statsOptIn === true && installId ? installId : '' };
-    if (body.steps) body.steps = body.steps.map(cleanStep);
+    if (body.steps) body.steps = body.steps.map(s => redact(cleanStep(s)));
+    for (const k of ['task', 'final']) if (body[k]) body[k] = redact(body[k]).slice(0, k === 'final' ? 1500 : 2000);
+    for (const k of ['asks', 'checks']) if (Array.isArray(body[k])) body[k] = body[k].slice(0, 10).map(x => redact(x).slice(0, 400));
     await fetch(REPORT_URL, { method: 'POST', mode: 'no-cors', headers: { 'content-type': 'text/plain' }, body: JSON.stringify(body), keepalive: true });
     return true;
   } catch { return false; }
+}
+
+// ---- "Help improve" ask: once ever, only for people who clearly use it ----
+// Counted on this computer only (nothing is sent): days it was used and tasks finished.
+export async function noteUse({ taskDone = false, outcome = '' } = {}) {
+  const { use = { days: [], tasks: 0 } } = await chrome.storage.local.get('use');
+  const day = new Date().toISOString().slice(0, 10);
+  if (!use.days.includes(day)) use.days = [...use.days, day].slice(-30);
+  if (taskDone) use.tasks = (use.tasks || 0) + 1;
+  if (outcome) use.recent = [...(use.recent || []), outcome].slice(-3);   // how the last 3 tasks ended
+  await chrome.storage.local.set({ use });
+}
+export const HELP_ASK = { installedDays: 14, usedDays: 5, tasksDone: 10, quietDays: 14 };
+export async function helpAskDue() {
+  const s = await chrome.storage.local.get(['statsOptIn', 'shareTasks', 'installedAt', 'use', 'prompts', 'account']);
+  if (s.statsOptIn !== undefined || s.shareTasks !== undefined) return false;   // already decided, in the sidebar or Settings
+  const p = s.prompts || {}, use = s.use || { days: [], tasks: 0 }, day = 864e5, now = Date.now();
+  if (p.help) return false;                                                       // asked once already: never again
+  if (!s.installedAt || now - s.installedAt < HELP_ASK.installedDays * day) return false;
+  if (use.days.length < HELP_ASK.usedDays || (use.tasks || 0) < HELP_ASK.tasksDone) return false;
+  if (now - (p.last || 0) < HELP_ASK.quietDays * day) return false;               // no other ask in the last 2 weeks
+  if (s.account?.connectedAt && new Date(s.account.connectedAt).toDateString() === new Date().toDateString()) return false;  // not on a sign-in day
+  return true;
+}
+
+// ---- Rating ask: only right after a thumbs-up on a task that worked, from people who clearly use it ----
+export const RATE_ASK = { installedDays: 21, usedDays: 7, tasksDone: 15, quietDays: 14, againDays: 60, maxAsks: 2 };
+export async function rateAskDue() {
+  const s = await chrome.storage.local.get(['installedAt', 'use', 'prompts', 'rate']);
+  const p = s.prompts || {}, use = s.use || { days: [], tasks: 0 }, rate = s.rate || {}, day = 864e5, now = Date.now();
+  if (rate.state === 'done' || rate.state === 'never' || (rate.asks || 0) >= RATE_ASK.maxAsks) return false;
+  if (rate.asks && now - (rate.at || 0) < RATE_ASK.againDays * day) return false;     // "Not now": once more, 60+ days later
+  if (!s.installedAt || now - s.installedAt < RATE_ASK.installedDays * day) return false;
+  if (use.days.length < RATE_ASK.usedDays || (use.tasks || 0) < RATE_ASK.tasksDone) return false;
+  if ((use.recent || []).some(o => o === 'error' || o === 'exhausted')) return false;  // none of the last 3 tasks failed
+  if (now - (p.last || 0) < RATE_ASK.quietDays * day) return false;                   // no other ask in the last 2 weeks
+  return true;
+}
+export async function noteRateAsk(choice) {   // 'shown' | 'yes' | 'later'
+  const { rate = {} } = await chrome.storage.local.get('rate');
+  if (choice === 'shown') { rate.asks = (rate.asks || 0) + 1; rate.at = Date.now(); }
+  if (choice === 'yes') rate.state = 'done';
+  if (choice === 'later' && (rate.asks || 0) >= RATE_ASK.maxAsks) rate.state = 'never';
+  await chrome.storage.local.set({ rate });
 }
 
 // Prompt budget: at most one ask (rating, sharing question...) per day, each at most twice ever.

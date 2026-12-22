@@ -19,8 +19,8 @@ async function load() {
   settings.prompts = ownPrompts(settings.prompts);
   $('agentScreenshots').checked = settings.agentScreenshots !== false;
   $('justDoIt').checked = settings.autonomy === 'jfdi';
-  $('statsOptIn').checked = (await chrome.storage.local.get('statsOptIn')).statsOptIn === true;
-  $('shareTasks').checked = (await chrome.storage.local.get('shareTasks')).shareTasks === true;
+  { const { statsOptIn, shareTasks } = await chrome.storage.local.get(['statsOptIn', 'shareTasks']);
+    $('helpImprove').checked = statsOptIn === true && shareTasks === true; }
   $('contextMenu').checked = settings.contextMenu;
   $('fontSize').value = settings.fontSize;
   renderPrompts();
@@ -41,8 +41,14 @@ async function save(note = 'Saved') {
 
 $('agentScreenshots').onchange = () => { settings.agentScreenshots = $('agentScreenshots').checked; save(); };
 $('justDoIt').onchange = () => { settings.autonomy = $('justDoIt').checked ? 'jfdi' : 'smart'; save(); track('prompt', { which: 'jfdi', choice: $('justDoIt').checked ? 'yes' : 'no' }); };
-$('statsOptIn').onchange = () => setOptIn($('statsOptIn').checked);
-$('shareTasks').onchange = () => { chrome.storage.local.set({ shareTasks: $('shareTasks').checked }); track('prompt', { which: 'settings', choice: $('shareTasks').checked ? 'yes' : 'no' }); };
+// One switch for both: anonymous counts and task reports.
+$('helpImprove').onchange = async () => {
+  const on = $('helpImprove').checked;
+  if (!on) await track('prompt', { which: 'settings', choice: 'no' });   // goes out before counts stop
+  await chrome.storage.local.set({ shareTasks: on });
+  await setOptIn(on);
+  if (on) track('prompt', { which: 'settings', choice: 'yes' });
+};
 $('agentModel').onchange = () => { settings.agentModel = $('agentModel').value; save(); };
 $('contextMenu').onchange = () => { settings.contextMenu = $('contextMenu').checked; save(); };
 $('fontSize').onchange = () => { settings.fontSize = $('fontSize').value; save(); };

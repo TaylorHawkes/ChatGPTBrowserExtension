@@ -1327,17 +1327,146 @@ def failed_task_counts_say_why():
     page.close(); panel.close()
 
 @test
-def share_tasks_question_is_off_for_now():
-    # "Share the tasks you ask it to do?" is switched off (ASK_TO_SHARE_TASKS in sidepanel.js), even for people who share counts.
+def help_improve_ask_waits_for_real_users_and_asks_once():
+    """The one "Help make it better?" ask: only after 2+ weeks, 5+ days of use and 10+ finished tasks,
+    right after a task that worked, never twice, and never for someone who already decided."""
     ensure_signed_in()
     reset_fixture_state()
     mock('/__reset', {})
-    T.sweval("() => chrome.storage.local.set({statsOptIn: true, prompts: {}, rate: {good: 0, state: 'done'}}).then(() => chrome.storage.local.remove('shareTasks'))")
+    day = 864e5
+    due = "{installedAt: Date.now() - 20 * 864e5, use: {days: ['2026-11-01','2026-11-02','2026-11-03','2026-11-04','2026-11-05'], tasks: 12}, prompts: {}, rate: {good: 0, state: 'done'}, welcomed: true}"
+    base = "chrome.storage.local.remove(['statsOptIn', 'shareTasks'])"
+    # Signed in weeks ago (never on a sign-in day).
+    T.sweval("() => chrome.storage.local.get('account').then(({account}) => account && chrome.storage.local.set({account: {...account, connectedAt: Date.now() - 30 * 864e5}}))")
     page, panel, tid = T.panel_for(PAGES + '/agent/quiz.html')
+    check = lambda setup: panel.evaluate(f"async () => {{ await {base}; await chrome.storage.local.set({setup}); return (await import('./stats.js')).helpAskDue(); }}")
+    assert check(due) is True
+    assert check(due.replace('20 * 864e5', '5 * 864e5')) is False, 'asked before two weeks'
+    assert check(due.replace('tasks: 12', 'tasks: 4')) is False, 'asked before 10 finished tasks'
+    assert check(due.replace("'2026-11-05'", '').replace("'2026-11-04',", '')) is False, 'asked before 5 days of use'
+    assert check(due.replace('prompts: {}', 'prompts: {help: 1}')) is False, 'asked twice'
+    assert check(due.replace('prompts: {}', 'prompts: {last: Date.now() - 3 * 864e5}')) is False, 'asked within 2 weeks of another ask'
+    assert panel.evaluate(f"async () => {{ await {base}; await chrome.storage.local.set({due}); const {{account}} = await chrome.storage.local.get('account'); await chrome.storage.local.set({{account: {{...account, connectedAt: Date.now()}}}}); const r = await (await import('./stats.js')).helpAskDue(); await chrome.storage.local.set({{account: {{...account, connectedAt: Date.now() - 30 * 864e5}}}}); return r; }}") is False, 'asked on a sign-in day'
+    assert panel.evaluate(f"async () => {{ await chrome.storage.local.set({due}); await chrome.storage.local.set({{statsOptIn: false}}); return (await import('./stats.js')).helpAskDue(); }}") is False, 'asked someone who already said no in Settings'
+    # Real flow: a task that worked shows it once; "Not now" closes it for good.
+    panel.evaluate(f"async () => {{ await {base}; await chrome.storage.local.set({due}); }}")
+    r = run_task(panel, 'MOCK_QUIZ answer it')
+    assert r['status'] == 'Finished', r
+    panel.wait_for_selector('#statsAsk:not([hidden])', timeout=5000)
+    assert 'Help make it better?' in panel.inner_text('#statsAsk') and 'Not now' in panel.inner_text('#statsAsk')
+    panel.click('#statsNo')
+    assert not panel.is_visible('#statsAsk')
+    st = T.sweval("() => chrome.storage.local.get(['statsOptIn', 'shareTasks', 'prompts', 'use'])")
+    assert 'statsOptIn' not in st and 'shareTasks' not in st and st['prompts'].get('help') == 1 and st['use']['tasks'] == 13, st
+    reset_fixture_state()
+    page.reload(); panel.wait_for_timeout(300)
     r = run_task(panel, 'MOCK_QUIZ answer it')
     panel.wait_for_timeout(800)
-    assert not panel.is_visible('#shareAsk'), r['status']
+    assert not panel.is_visible('#statsAsk'), 'asked a second time'
+    # Yes turns on both counts and task reports.
+    panel.evaluate(f"async () => {{ await {base}; await chrome.storage.local.set({due}); }}")
+    reset_fixture_state()
+    page.reload(); panel.wait_for_timeout(300)
+    run_task(panel, 'MOCK_QUIZ answer it')
+    panel.wait_for_selector('#statsAsk:not([hidden])', timeout=5000)
+    panel.click('#statsYes')
+    panel.wait_for_timeout(300)
+    st = T.sweval("() => chrome.storage.local.get(['statsOptIn', 'shareTasks'])")
+    assert st == {'statsOptIn': True, 'shareTasks': True}, st
+    T.sweval("() => chrome.storage.local.set({statsOptIn: false, shareTasks: false})")
     page.close(); panel.close()
+
+
+@test
+def task_reports_carry_last_message_and_questions_without_contact_details():
+    ensure_signed_in()
+    reset_fixture_state()
+    mock('/__reset', {})
+    T.sweval("() => chrome.storage.local.set({shareTasks: true, prompts: {help: 1}})")
+    page, panel, tid = T.panel_for(PAGES + '/agent/quiz.html')
+    n = len(T.reports)
+    r = run_task(panel, 'MOCK_QUIZ answer it, then email sam.rivera@example.com or call +1 (555) 123-4567')
+    assert r['status'] == 'Finished', r
+    t0 = time.time()
+    while len(T.reports) == n and time.time() - t0 < 5: time.sleep(0.2)
+    rep = T.reports[-1]
+    assert rep.get('final'), rep           # the agent's last message comes along
+    assert isinstance(rep.get('asks'), list) and isinstance(rep.get('checks'), list), rep
+    blob = json.dumps(rep)
+    assert 'sam.rivera@example.com' not in blob and '123-4567' not in blob and '[email]' in rep['task'] and '[number]' in rep['task'], rep['task']
+    red = panel.evaluate("""async () => { const m = await import('./stats.js'); return [
+      m.redact('order 4242 4242 4242 4242 by 2026-12-24'), m.redact('size 10, qty 2, $1,299.00'), m.redact('Ask jo@x.co about it')]; }""")
+    assert red == ['order [number] by 2026-12-24', 'size 10, qty 2, $1,299.00', 'Ask [email] about it'], red
+    T.sweval("() => chrome.storage.local.set({shareTasks: false})")
+    page.close(); panel.close()
+
+
+@test
+def rating_card_only_after_thumbs_up_from_regular_happy_users():
+    """The rating card opens under a finished task only when its thumbs-up is pressed, for people who've used it
+    3+ weeks on 7+ days with 15+ finished tasks and no recent failures; "Not now" allows one more try 60+ days later."""
+    ensure_signed_in()
+    due = "{statsOptIn: false, shareTasks: false, installedAt: Date.now() - 30 * 864e5, use: {days: ['a','b','c','d','e','f','g'], tasks: 20, recent: ['done','done']}, prompts: {help: 1}, rate: {}, welcomed: true}"
+    reset_fixture_state(); mock('/__reset', {})
+    page, panel, tid = T.panel_for(PAGES + '/agent/quiz.html')
+    check = lambda setup: panel.evaluate(f"async () => {{ await chrome.storage.local.set({setup}); return (await import('./stats.js')).rateAskDue(); }}")
+    assert check(due) is True
+    assert check(due.replace('30 * 864e5', '10 * 864e5')) is False, 'asked before 3 weeks'
+    assert check(due.replace("'f','g'", "'f'")) is False, 'asked before 7 days of use'
+    assert check(due.replace('tasks: 20', 'tasks: 9')) is False, 'asked before 15 finished tasks'
+    assert check(due.replace("recent: ['done','done']", "recent: ['done','error']")) is False, 'asked right after a failed task'
+    assert check(due.replace('prompts: {help: 1}', 'prompts: {help: 1, last: Date.now() - 5 * 864e5}')) is False, 'asked within 2 weeks of another ask'
+    assert check(due.replace('rate: {}', "rate: {state: 'done'}")) is False, 'asked after they rated'
+    assert check(due.replace('rate: {}', 'rate: {asks: 1, at: Date.now() - 20 * 864e5}')) is False, 'asked again within 60 days'
+    assert check(due.replace('rate: {}', 'rate: {asks: 1, at: Date.now() - 70 * 864e5}')) is True, 'no second try after 60 days'
+    assert check(due.replace('rate: {}', 'rate: {asks: 2, at: Date.now() - 200 * 864e5}')) is False, 'asked a third time'
+    # Finishing a task alone shows nothing; the thumbs-up does.
+    panel.evaluate(f"() => chrome.storage.local.set({due})")
+    r = run_task(panel, 'MOCK_QUIZ answer it')
+    assert r['status'] == 'Finished', r
+    panel.wait_for_timeout(600)
+    assert panel.locator('.rate-card').count() == 0 and not panel.is_visible('#statsAsk')
+    card = panel.locator('.msg.task').last
+    card.locator('.fb-good').click()
+    panel.wait_for_selector('.msg.task .rate-card')
+    assert 'Glad it helped!' in panel.inner_text('.rate-card')
+    panel.click('.rate-no'); panel.wait_for_timeout(400)
+    assert panel.locator('.rate-card').count() == 0
+    st = T.sweval("() => chrome.storage.local.get('rate')")['rate']
+    assert st['asks'] == 1 and st.get('state') != 'done', st
+    # "Rate it" opens the store's reviews page and never asks again.
+    panel.evaluate(f"() => chrome.storage.local.set({due})")
+    reset_fixture_state(); page.reload(); panel.wait_for_timeout(300)
+    run_task(panel, 'MOCK_QUIZ answer it'); panel.wait_for_timeout(400)
+    panel.evaluate("() => { window.open = u => { window.__opened = u; }; }")
+    panel.locator('.msg.task').last.locator('.fb-good').click()
+    panel.wait_for_selector('.rate-card .rate-yes').click()
+    assert panel.evaluate('() => window.__opened').endswith('/nhddlbkakdlmkogdnmbadepphblklknl/reviews')
+    assert 'Thank you' in panel.inner_text('.rate-card')
+    assert T.sweval("() => chrome.storage.local.get('rate')")['rate']['state'] == 'done'
+    assert check(due.replace('rate: {}', "rate: {state: 'done'}")) is False
+    # A thumbs-down never shows it.
+    panel.evaluate(f"() => chrome.storage.local.set({due})")
+    reset_fixture_state(); page.reload(); panel.wait_for_timeout(300)
+    run_task(panel, 'MOCK_QUIZ answer it'); panel.wait_for_timeout(400)
+    panel.locator('.msg.task').last.locator('.fb-bad').click(); panel.wait_for_timeout(500)
+    assert panel.locator('.rate-card').count() == 0
+    T.sweval("() => chrome.storage.local.set({rate: {state: 'done'}})")
+    page.close(); panel.close()
+
+
+@test
+def settings_has_one_help_improve_switch():
+    T.sweval("() => chrome.storage.local.remove(['statsOptIn', 'shareTasks'])")
+    p = T.ctx.new_page(); p.goto(T.url('options.html')); p.wait_for_selector('#helpImprove')
+    assert p.locator('#statsOptIn').count() == 0 and p.locator('#shareTasks').count() == 0
+    assert 'Help improve ChatGPT Browser Extension' in p.inner_text('body')
+    assert not p.is_checked('#helpImprove')
+    p.check('#helpImprove'); p.wait_for_timeout(400)
+    assert T.sweval("() => chrome.storage.local.get(['statsOptIn', 'shareTasks'])") == {'statsOptIn': True, 'shareTasks': True}
+    p.uncheck('#helpImprove'); p.wait_for_timeout(400)
+    assert T.sweval("() => chrome.storage.local.get(['statsOptIn', 'shareTasks'])") == {'statsOptIn': False, 'shareTasks': False}
+    p.close()
 
 
 def main():
