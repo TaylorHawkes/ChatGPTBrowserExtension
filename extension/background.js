@@ -145,11 +145,12 @@ chrome.runtime.onConnect.addListener(port => {
     try {
       const req = build(msg);
       let text = '';
-      for await (const delta of streamResponse({ ...req, signal: ctrl.signal, onBusy: () => post(port, { type: 'busy' }) })) {
+      const capture = req.kind === 'agent' ? {} : undefined;
+      for await (const delta of streamResponse({ ...req, capture, signal: ctrl.signal, onBusy: () => post(port, { type: 'busy' }) })) {
         text += delta;
         post(port, { type: 'delta', text: delta });
       }
-      post(port, { type: 'done', text });
+      post(port, { type: 'done', text, reasoning: capture?.reasoning || [] });
     } catch (e) {
       if (ctrl.signal.aborted) return;
       const code = e instanceof LlmError ? e.code : 'network';
@@ -167,18 +168,19 @@ function build(msg) {
     return { instructions: chatInstructions(msg.pages || [], msg.route, msg.tabs || ''), input, kind: 'smart', webSearch: LIVE_RE.test(last) };
   }
   if (msg.task === 'agent') {
-    const content = [{ type: 'input_text', text: msg.text }];
-    if (msg.image) content.push({ type: 'input_image', image_url: msg.image });
-    measurePrompt(msg.text, !!msg.image);
-    return { instructions: AGENT, input: [{ role: 'user', content }], kind: 'agent' };
+    // The whole task so far: each step's page and results, and the model's own replies.
+    const last = msg.input.at(-1);
+    measurePrompt(last?.content?.find(c => c.type === 'input_text')?.text || '', !!last?.content?.some(c => c.type === 'input_image'), msg.input);
+    return { instructions: AGENT, input: msg.input, kind: 'agent' };
   }
   throw new LlmError('bad_request', 'Unknown request.');
 }
 
 // Characters per prompt section, summed over calls (test suite / tuning only).
 const promptChars = {};
-function measurePrompt(text, image) {
-  const marks = ['TASK:', 'DONE SO FAR:', 'CURRENT PAGE', 'ELEMENTS (', 'TEXT ON SCREEN:', 'PAGE TEXT'];
+function measurePrompt(text, image, input = []) {
+  const marks = ['TASK:', 'RESULTS:', 'CURRENT PAGE', 'ELEMENTS (', 'TEXT ON SCREEN:', 'PAGE TEXT'];
+  promptChars.conversation = (promptChars.conversation || 0) + JSON.stringify(input).replace(/data:image\/[^"]+/g, '').length;
   const at = marks.map(m => [m, text.indexOf(m)]).filter(([, i]) => i >= 0).sort((a, b) => a[1] - b[1]);
   at.forEach(([m, i], k) => { promptChars[m] = (promptChars[m] || 0) + ((at[k + 1]?.[1] ?? text.length) - i); });
   promptChars.instructions = (promptChars.instructions || 0) + AGENT.length;

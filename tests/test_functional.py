@@ -1450,7 +1450,7 @@ def rating_card_only_after_thumbs_up_from_regular_happy_users():
     reset_fixture_state(); page.reload(); panel.wait_for_timeout(300)
     run_task(panel, 'MOCK_QUIZ answer it'); panel.wait_for_timeout(400)
     panel.locator('.msg.task').last.locator('.fb-bad').click(); panel.wait_for_timeout(500)
-    assert panel.locator('.rate-card').count() == 0
+    assert panel.locator('.msg.task').last.locator('.rate-card').count() == 0
     T.sweval("() => chrome.storage.local.set({rate: {state: 'done'}})")
     page.close(); panel.close()
 

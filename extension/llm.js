@@ -141,27 +141,32 @@ async function apiError(r, free = false, freePlan = true) {
 }
 
 // Stream a response. Yields text deltas. `input` is a Responses API input array.
-export async function* streamResponse({ instructions, input, kind = 'smart', webSearch = false, signal, onBusy }) {
+// `capture`, if given, receives the model's reasoning items (encrypted, since nothing is
+// stored on OpenAI's side) so a multi-step task can hand them back on the next call.
+export async function* streamResponse({ instructions, input, kind = 'smart', webSearch = false, signal, onBusy, capture }) {
   const ep = await endpoints();
   let cred = await credentials();
   if (!(await hasApiAccess(ep, cred))) throw new LlmError('no_permission', 'Allow the extension to reach OpenAI to continue.');
   const model = await pickModel(kind);
-  let opts = { webSearch, reasoning: kind === 'fast' || kind === 'agent', cacheKey: true };
+  let opts = { webSearch, reasoning: kind === 'fast' || kind === 'agent', cacheKey: true, include: !!capture, replay: true };
   let retriedAuth = false, busyTries = 0;
 
   for (let attempt = 0; attempt < 6; attempt++) {
     const rt = route(ep, cred);
-    const body = { model, instructions, input, stream: true, store: false };
+    // Earlier reasoning handed back by a multi-step task. Dropped if the endpoint refuses it.
+    const inp = opts.replay ? input : input.filter(i => i.type !== 'reasoning');
+    const body = { model, instructions, input: inp, stream: true, store: false };
     // Newer API models put top-level instructions after the input, where they are never
     // cached. As the first (developer) message they are cached and reused between steps.
     if (!rt.free && instructions) {
       delete body.instructions;
-      body.input = [{ role: 'developer', content: [{ type: 'input_text', text: instructions }] }, ...input];
+      body.input = [{ role: 'developer', content: [{ type: 'input_text', text: instructions }] }, ...inp];
     }
     if (opts.reasoning) body.reasoning = { effort: 'low' };
     // Route repeat calls with the same instructions to the same prompt cache.
     if (opts.cacheKey) body.prompt_cache_key = `cbe-${kind}`;
     if (opts.webSearch) body.tools = [{ type: 'web_search' }];
+    if (opts.include && opts.reasoning) body.include = ['reasoning.encrypted_content'];
     const t0 = Date.now();
     const r = await fetch(`${rt.base}/responses`, {
       method: 'POST',
@@ -188,11 +193,13 @@ export async function* streamResponse({ instructions, input, kind = 'smart', web
       if (err.status === 400 && opts.webSearch && /tool|web_search/i.test(err.raw || '')) { opts.webSearch = false; continue; }
       if (err.status === 400 && opts.reasoning && /reasoning|effort/i.test(err.raw || '')) { opts.reasoning = false; continue; }
       if (err.status === 400 && opts.cacheKey && /prompt_cache_key/i.test(err.raw || '')) { opts.cacheKey = false; continue; }
+      if (err.status === 400 && opts.include && /include|encrypted/i.test(err.raw || '') && !/reasoning item|item with id/i.test(err.raw || '')) { opts.include = false; continue; }
+      if ((err.status === 400 || err.status === 404) && opts.replay && input.some(i => i.type === 'reasoning') && /reasoning|encrypted|item/i.test(err.raw || '')) { opts.replay = false; continue; }
       throw err;
     }
     let sent = false;
     try {
-      for await (const d of readSse(r.body, cred.free, cred.freePlan)) { sent = true; yield d; }
+      for await (const d of readSse(r.body, cred.free, cred.freePlan, capture)) { sent = true; yield d; }
     } catch (e) {
       // Overloaded before any text arrived: retry quietly.
       if (!sent && e.code === 'failed' && /overloaded|server_error|try again later|temporarily/i.test(e.message) && busyTries < BUSY_WAIT.length) {
@@ -205,7 +212,8 @@ export async function* streamResponse({ instructions, input, kind = 'smart', web
   throw new LlmError('failed', 'Something went wrong. Please try again.');
 }
 
-async function* readSse(stream, free = false, freePlan = true) {
+async function* readSse(stream, free = false, freePlan = true, capture = null) {
+  const items = [];
   const reader = stream.getReader();
   const dec = new TextDecoder();
   let buf = '';
@@ -224,7 +232,11 @@ async function* readSse(stream, free = false, freePlan = true) {
       let ev;
       try { ev = JSON.parse(data); } catch { continue; }
       if (ev.type === 'response.output_text.delta') yield ev.delta;
-      else if (ev.type === 'response.completed') { done = true; recordUsage(ev.response?.usage); }
+      else if (ev.type === 'response.output_item.done' && ev.item) items.push(ev.item);
+      else if (ev.type === 'response.completed') {
+        done = true; recordUsage(ev.response?.usage);
+        if (capture) capture.reasoning = keepReasoning(items.length ? items : ev.response?.output || []);
+      }
       else if (ev.type === 'response.failed' || ev.type === 'error') {
         const m = ev.response?.error?.message || ev.error?.message || ev.message || 'The answer failed. Please try again.';
         if (/usage limit|usage_limit/i.test(m)) throw new LlmError('rate_limit', free ? freeLimitMsg(ev.response?.error || ev.error, freePlan) : LIMIT_MSG);
@@ -233,6 +245,13 @@ async function* readSse(stream, free = false, freePlan = true) {
     }
   }
   if (!done) throw new LlmError('incomplete', 'The answer was cut off. Please try again.');
+}
+
+// Reasoning items worth handing back: only encrypted ones (nothing is stored server-side),
+// without ids, which would point at items OpenAI never kept.
+function keepReasoning(items) {
+  return items.filter(i => i?.type === 'reasoning' && i.encrypted_content)
+    .map(({ id, status, ...rest }) => rest);
 }
 
 // Token counts per call, for the test suite and for tuning (kept in memory only).

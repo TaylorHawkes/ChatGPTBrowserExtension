@@ -62,6 +62,20 @@ def fields_from(instr):
     return out
 
 
+def legacy_view(turns):
+    """The agent now sends the task as a conversation. Rebuild the old one-message view
+    (TASK, DONE SO FAR, CURRENT PAGE) so the scripted replies below keep working."""
+    texts = [''.join(c.get('text', '') for c in t.get('content') or []) for t in turns]
+    task = re.search(r'TASK: .*', texts[0]).group(0) if texts else 'TASK: ?'
+    done = []
+    for t in texts:
+        head = t.split('CURRENT PAGE')[0]
+        if 'RESULTS:' in head:
+            done.append(head.split('RESULTS:', 1)[1].strip())
+    page = 'CURRENT PAGE' + texts[-1].split('CURRENT PAGE', 1)[1] if texts and 'CURRENT PAGE' in texts[-1] else ''
+    return task + '\nDONE SO FAR:\n' + '\n'.join(done) + '\n\n' + page
+
+
 def agent_reply(user, has_image):
     task = re.search(r'TASK: (.*)', user).group(1)
     url = re.search(r'URL: (.*)', user).group(1)
@@ -160,8 +174,10 @@ def reply_for(body):
         body = {**body, 'input': inp[1:]}
     user, alltext = text_of(body.get('input'))
     if 'operating the user\'s web browser tab' in instr:
-        has_image = any(c.get('type') == 'input_image' for i in body.get('input') or [] for c in i.get('content') or [])
-        return agent_reply(user, has_image)
+        turns = [i for i in body.get('input') or [] if i.get('role') == 'user']
+        last = turns[-1] if turns else {}
+        has_image = any(c.get('type') == 'input_image' for c in last.get('content') or [])
+        return agent_reply(legacy_view(turns), has_image)
     if 'answer search queries' in instr:
         live = ' (web search on)' if any(t.get('type') == 'web_search' for t in body.get('tools') or []) else ''
         return f'**Mock answer** for: {user}{live}\n\n- point one\n- point two\n\n```python\nprint("hi")\n```'

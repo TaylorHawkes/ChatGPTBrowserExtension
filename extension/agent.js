@@ -145,28 +145,54 @@ function pageReport(obs) {
   return lines.join('\n');
 }
 
-// Parts that stay the same between steps come first, so the model provider
-// can reuse its cache of them.
 // Another tab's visible text, for read_tab (runs in that tab).
 function readTabText(max) {
   const t = (document.body?.innerText || '').replace(/\n{3,}/g, '\n\n').trim();
   return { title: document.title, url: location.href, text: t.slice(0, max) };
 }
 
-function buildPrompt(task, history, obs, step, tabs = '') {
-  return [
-    `TASK: ${task}`,
-    `NOW: ${nowText()}`,
-    ...(tabs ? ['', 'OTHER OPEN TABS (use read_tab / switch_tab with the number only if the task needs them):', tabs] : []),
-    '',
-    'DONE SO FAR:',
-    history.length ? history.slice(-25).join('\n') : '(nothing yet)',
-    '',
-    'CURRENT PAGE',
-    pageReport(obs),
-    '',
-    `STEP: ${step} (stop by ${MAX_STEPS})`,
-  ].join('\n');
+// The task is one running conversation with the model, like a chat: each step adds
+// a user message (results of the last actions + the page now) and the model's reply
+// (its thought, what it found, its actions), with its reasoning handed back too.
+// So it remembers what it already saw and checked. Old page dumps and screenshots
+// are the bulky part: they're swapped for one-line stubs, in batches rather than
+// every step, so the start of the conversation stays identical and stays cached.
+const KEEP_PAGES = 2, TRIM_PAGES_AT = 6;     // full page dumps kept / when to trim
+const KEEP_SHOTS = 2, TRIM_SHOTS_AT = 5;     // screenshots kept / when to trim
+const MAX_CHARS = 350000;                    // safety cap for the whole conversation's text
+
+class Conversation {
+  constructor() { this.turns = []; }         // {role, head, page, tail, stub, image, reasoning, text}
+  user(head, page, tail, stub, image) { this.turns.push({ role: 'user', head, page, tail, stub, image }); }
+  model(text, reasoning = []) { this.turns.push({ role: 'assistant', text, reasoning }); }
+  trim() {
+    const pages = this.turns.filter(t => t.page && !t.stubbed);
+    if (pages.length >= TRIM_PAGES_AT) pages.slice(0, -KEEP_PAGES).forEach(t => { t.stubbed = true; });
+    const shots = this.turns.filter(t => t.image);
+    if (shots.length >= TRIM_SHOTS_AT) shots.slice(0, -KEEP_SHOTS).forEach(t => { t.image = null; t.shotGone = true; });
+    // Still too big (huge pages): keep only the latest page and screenshot.
+    if (this.chars() > MAX_CHARS) {
+      this.turns.filter(t => t.page && !t.stubbed).slice(0, -1).forEach(t => { t.stubbed = true; });
+      this.turns.filter(t => t.image).slice(0, -1).forEach(t => { t.image = null; t.shotGone = true; });
+    }
+  }
+  chars() { return this.turns.reduce((n, t) => n + (t.text || '').length + (t.head || '').length + (t.stubbed ? 0 : (t.page || '').length), 0); }
+  input() {
+    const out = [];
+    for (const t of this.turns) {
+      if (t.role === 'assistant') {
+        out.push(...t.reasoning);
+        out.push({ role: 'assistant', content: [{ type: 'output_text', text: t.text }] });
+        continue;
+      }
+      const page = t.stubbed ? t.stub : t.page;
+      const text = [t.head, page, t.tail].filter(Boolean).join('\n') + (t.shotGone ? '\n(Screenshot from this step removed to save space.)' : '');
+      const content = [{ type: 'input_text', text }];
+      if (t.image) content.push({ type: 'input_image', image_url: t.image });
+      out.push({ role: 'user', content });
+    }
+    return out;
+  }
 }
 
 // The first complete {...} in the reply (models sometimes send several in a row).
@@ -194,8 +220,8 @@ function parseDecision(text) {
   return d;
 }
 
-// One model call over the shared "llm" port. Resolves with the full text.
-function callModel(text, image, signal, onBusy) {
+// One model call over the shared "llm" port. Resolves with { text, reasoning }.
+function callModel(input, signal, onBusy) {
   return new Promise((resolve, reject) => {
     const port = chrome.runtime.connect({ name: 'llm' });
     let out = '';
@@ -204,10 +230,10 @@ function callModel(text, image, signal, onBusy) {
     port.onMessage.addListener(m => {
       if (m.type === 'delta') out += m.text;
       else if (m.type === 'busy') onBusy?.();
-      else if (m.type === 'done') { signal.removeEventListener('abort', onAbort); port.disconnect(); resolve(out); }
+      else if (m.type === 'done') { signal.removeEventListener('abort', onAbort); port.disconnect(); resolve({ text: out, reasoning: m.reasoning || [] }); }
       else if (m.type === 'error') { signal.removeEventListener('abort', onAbort); port.disconnect(); const e = new Error(m.message); e.code = m.code; reject(e); }
     });
-    port.postMessage({ task: 'agent', text, image });
+    port.postMessage({ task: 'agent', input });
   });
 }
 
@@ -282,7 +308,13 @@ export function needlessConfirm(question, userWords) {
 export async function runAgent({ task, tabId, ui, signal, screenshots = true, autonomy = 'smart', otherTabs = async () => '' }) {
   let lastTyped = '';   // shown on the approval card before something is sent
   let userWords = task; // the request plus the user's answers: what counts as "asked for"
-  const history = [];
+  const convo = new Conversation();
+  let notes = [];          // results and messages for the next user turn
+  let n = 0;               // numbers the action results across the whole task
+  const note = line => notes.push(line);
+  const logResult = line => notes.push(`${++n}. ${line}`);
+  const visits = {};       // page address -> steps it was seen at
+  let lastTabs = null;
   const doneCount = {};
   let shotUrl = null, shotStep = 0, needLook = false;
   let approvedUntil = 0;   // a yes in chat approves the next final action until this step
@@ -301,7 +333,7 @@ export async function runAgent({ task, tabId, ui, signal, screenshots = true, au
       if (back) {
         tabId = back.id;
         await settle(tabId, '').catch(() => {});
-        history.push(`${history.length + 1}. That tab closed (a sign-in window closes itself when done); back on “${(back.title || back.url).slice(0, 60)}”.`);
+        logResult(`That tab closed (a sign-in window closes itself when done); back on “${(back.title || back.url).slice(0, 60)}”.`);
         ui.step('That tab closed; back on the page', true);
       }
     }
@@ -330,19 +362,36 @@ export async function runAgent({ task, tabId, ui, signal, screenshots = true, au
     let decision;
     try {
       const tabsNow = await otherTabs(tabId).catch(() => '');
-      const text = await callModel(buildPrompt(task, history, obs, step, tabsNow) + (screenshots && !image && !obs.error ? '\n(No new screenshot this step: the page is the same one you saw, described above.)' : ''), image, signal, () => ui.status('OpenAI is busy, retrying…'));
+      const head = [];
+      if (!convo.turns.length) head.push(`TASK: ${task}`, `NOW: ${nowText()}`, '');
+      if (tabsNow && tabsNow !== lastTabs) head.push('OTHER OPEN TABS (use read_tab / switch_tab with the number only if the task needs them):', tabsNow, '');
+      lastTabs = tabsNow || lastTabs;
+      if (notes.length) head.push('RESULTS:', ...notes, '');
+      const key = (obs.url || '').split('#')[0];
+      if (visits[key]?.length) head.push(`(You were on this page before, at step ${visits[key].join(', ')}. Use what you already found there instead of checking it again.)`, '');
+      (visits[key] = visits[key] || []).push(step);
+      head.push('CURRENT PAGE');
+      const tail = ['', `STEP: ${step} (stop by ${MAX_STEPS})`];
+      if (screenshots && !image && !obs.error) tail.push('(No new screenshot this step: the page is the same one you saw, described above.)');
+      const stub = `(Page at step ${step}: “${(obs.title || '').slice(0, 80)}” ${obs.url || ''}. Its full text was removed to save space; what you noted about it in your reply still stands.)`;
+      convo.user(head.join('\n'), pageReport(obs), tail.join('\n'), stub, image);
+      notes = [];
+      convo.trim();
+      const reply = await callModel(convo.input(), signal, () => ui.status('OpenAI is busy, retrying…'));
+      convo.model(reply.text, reply.reasoning);
+      const text = reply.text;
       try { decision = parseDecision(text); } catch (pe) { pe.text = text; throw pe; }
     } catch (e) {
       if (e.name === 'AbortError' || signal.aborted) return { stopped: true };
       if (e.message === 'no JSON' || e instanceof SyntaxError) {
-        if (++parseFailures <= 2) { history.push(`(Your last reply wasn't valid JSON. Reply with one JSON object only.)`); step--; continue; }
+        if (++parseFailures <= 2) { note(`(Your last reply wasn't valid JSON. Reply with one JSON object only.)`); step--; continue; }
         // Still plain text: treat it as the model talking to the user, never show a parse error.
         const said = (e.text || '').replace(/```[\s\S]*?```/g, '').trim();
         // Never show the user raw JSON or code: only plain sentences.
         if (said && !/[{}\[\]]/.test(said.slice(0, 200))) {
           const answer = await ui.ask(said);
           if (answer == null || signal.aborted) return { stopped: true };
-          history.push(`You said: ${said}\nUser answered: ${answer}`);
+          note(`You said: ${said}\nUser answered: ${answer}`);
           parseFailures = 0;
           continue;
         }
@@ -356,13 +405,13 @@ export async function runAgent({ task, tabId, ui, signal, screenshots = true, au
     if (decision.status === 'done' && !decision.actions.length) { ui.done(decision.message || 'Done.'); return { done: true, message: decision.message }; }
     if (decision.status === 'ask' && !decision.actions.length && nudges < 2 && needlessConfirm(decision.message, userWords)) {
       nudges++;
-      history.push(`You asked "${decision.message}", but the user already asked for this. Don't ask in chat: do that final action now with "risky": true (the user approves it with one click).`);
+      note(`You asked "${decision.message}", but the user already asked for this. Don't ask in chat: do that final action now with "risky": true (the user approves it with one click).`);
       continue;
     }
     if (decision.status === 'ask' && !decision.actions.length) {
       const answer = await ui.ask(decision.message || 'How should I continue?');
       if (answer == null || signal.aborted) return { stopped: true };
-      history.push(`You asked: ${decision.message}\nUser answered: ${answer}`);
+      note(`You asked: ${decision.message}\nUser answered: ${answer}`);
       userWords += '\n' + answer;
       if (approvesAction(decision.message, answer)) approvedUntil = step + 2;
       continue;
@@ -385,7 +434,7 @@ export async function runAgent({ task, tabId, ui, signal, screenshots = true, au
         } else {
         const choice = await ui.approve(label, { reason, draft: reason === 'send' ? lastTyped : '' });
         if (choice === 'stop' || signal.aborted) { ui.done('Stopped. Nothing else was done.'); return { stopped: true }; }
-        if (choice === 'skip') { history.push(`${history.length + 1}. SKIPPED by the user: ${label}. Don't try it again; continue another way or finish.`); ui.step(`Skipped: ${label}`, false); continue; }
+        if (choice === 'skip') { logResult(`SKIPPED by the user: ${label}. Don't try it again; continue another way or finish.`); ui.step(`Skipped: ${label}`, false); continue; }
         }
       }
       const before = (await chrome.tabs.get(tabId).catch(() => ({}))).url;
@@ -398,7 +447,7 @@ export async function runAgent({ task, tabId, ui, signal, screenshots = true, au
           if (a.type === 'read_tab') {
             const page = await inTab(t.id, readTabText, [6000]).catch(e => ({ error: e.message }));
             if (page?.error) throw new Error(`couldn't read that tab (${page.error})`);
-            history.push(`Contents of tab ${t.id} “${page.title}” (${page.url}):\n"""${page.text}"""`);
+            note(`Contents of tab ${t.id} “${page.title}” (${page.url}):\n"""${page.text}"""`);
             result = { ok: true, did: `Read “${(page.title || t.url).slice(0, 60)}”` };
           } else {
             // The sidebar belongs to the user's tab, so work there in the background:
@@ -455,10 +504,10 @@ export async function runAgent({ task, tabId, ui, signal, screenshots = true, au
       const line = result.ok
         ? `${result.did}${result.note ? ` (${result.note})` : ''}${changed ? ` → page is now ${after}` : ''}`
         : `FAILED to ${label}: ${result.error}`;
-      history.push(`${history.length + 1}. ${line}`);
+      logResult(line);
       if (!result.ok || a.type === 'click_at') needLook = true;
       const times = (doneCount[line] = (doneCount[line] || 0) + 1);
-      if (times === 3 || times === 5) history.push(`(You have now done "${line}" ${times} times. Repeating it isn't working: try a clearly different approach, or finish and tell the user what you found and what you couldn't get.)`);
+      if (times === 3 || times === 5) note(`(You have now done "${line}" ${times} times. Repeating it isn't working: try a clearly different approach, or finish and tell the user what you found and what you couldn't get.)`);
       ui.step(result.ok ? result.did : `Couldn't ${label}: ${result.error}`, result.ok);
       // A new page invalidates the remaining element ids.
       if (changed || !result.ok) break;
@@ -467,7 +516,7 @@ export async function runAgent({ task, tabId, ui, signal, screenshots = true, au
     if (decision.status === 'ask') {
       const answer = await ui.ask(decision.message || 'How should I continue?');
       if (answer == null || signal.aborted) return { stopped: true };
-      history.push(`You asked: ${decision.message}\nUser answered: ${answer}`);
+      note(`You asked: ${decision.message}\nUser answered: ${answer}`);
       userWords += '\n' + answer;
       if (approvesAction(decision.message, answer)) approvedUntil = step + 2;
     }
