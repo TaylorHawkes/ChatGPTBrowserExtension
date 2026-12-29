@@ -4,12 +4,15 @@ import { track } from './stats.js';
 const $ = id => document.getElementById(id);
 // Shown inside our website's /connect/ page: no header of its own, and it tells the page its height.
 const EMBED = new URLSearchParams(location.search).has('embed');
+const COMPACT = EMBED && new URLSearchParams(location.search).has('compact');
 const SITE = 'https://chatgptbrowserextension.com';
 if (EMBED) {
   document.documentElement.classList.add('embed');
-  const tell = () => parent.postMessage({ type: 'cbe-size', h: document.documentElement.scrollHeight }, SITE);
+  if (COMPACT) document.documentElement.classList.add('compact');
+  // Compact: the content's own height (scrollHeight never drops below the frame's current height).
+  const tell = () => parent.postMessage({ type: 'cbe-size', h: COMPACT ? Math.ceil(document.querySelector('.wrap').getBoundingClientRect().height) : document.documentElement.scrollHeight }, SITE);
   new ResizeObserver(tell).observe(document.body);
-  parent.postMessage({ type: 'cbe-ready' }, SITE);
+  parent.postMessage({ type: 'cbe-ready', compact: COMPACT }, SITE);
 }
 
 $('go').onclick = () => go('free');
@@ -113,9 +116,10 @@ async function render() {
     $('whoPlan').textContent = account.method === 'free' ? ' · ' + planLabel(account) : '';
     chrome.storage.local.set({ welcomed: true });
   }
+  if (account) $('error').hidden = true;
   if (!account && (authStatus?.state === 'error' || authStatus?.state === 'expired')) showError(authStatus.message);
   document.body.classList.add('ready');
-  if (EMBED) parent.postMessage({ type: 'cbe-state', signedIn: !!account }, SITE);
+  if (EMBED) parent.postMessage({ type: 'cbe-state', signedIn: !!account, step: account ? 'done' : free ? 'free' : busy ? state : 'start' }, SITE);
 }
 
 chrome.storage.onChanged.addListener((c, area) => { if (area === 'local' && (c.account || c.authStatus)) render(); });
