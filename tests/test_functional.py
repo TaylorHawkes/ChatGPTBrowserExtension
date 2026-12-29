@@ -793,6 +793,27 @@ def approvals_just_do_it_mode():
 
 
 @test
+def just_do_it_skips_chat_questions_before_saving():
+    """Just do it also covers questions the model asks in chat ("...click Save?"), not only Approve cards.
+    In the default mode the same question is still asked."""
+    ensure_signed_in()
+    set_autonomy('jfdi')
+    try:
+        reset_fixture_state()
+        page, panel, tid = T.panel_for(PAGES + '/agent/settings.html?jq1')
+        r = run_task(panel, 'MOCK_SAVEASK do this', policy='stop')
+        assert r['asks'] == [] and any('Save changes' in x for x in r['steps']), r
+        page.close(); panel.close()
+    finally:
+        set_autonomy('smart')
+    reset_fixture_state()
+    page, panel, tid = T.panel_for(PAGES + '/agent/settings.html?jq2')
+    r = run_task(panel, 'MOCK_SAVEASK do this', answers=['no'], policy='stop')
+    assert any('Save changes' in a for a in r['asks']), r
+    page.close(); panel.close()
+
+
+@test
 def approvals_card_checkbox_turns_on_just_do_it():
     ensure_signed_in()
     set_autonomy('smart')

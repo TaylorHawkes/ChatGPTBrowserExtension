@@ -125,6 +125,12 @@ def agent_reply(user, has_image):
     if 'MOCK_ASK' in task:
         m = re.search(r'User answered: (.*)', history)
         return done(f'You said: {m.group(1)}') if m else act('Need info.', [], 'ask', 'Which size do you want?')
+    if 'MOCK_SAVEASK' in task:   # fills in, then asks in chat before an ordinary Save (what the annotator saw)
+        if 'Clicked' in history or 'SKIPPED' in history:
+            return done('Saved.')
+        if 'turned on "Just do it"' in history or 'User answered' in history:
+            return act('Saving.', [{'type': 'click', 'id': find('Save changes'), 'risky': True}])
+        return act('Filled it in.', [], 'ask', 'I filled everything in. Would you like me to click Save changes?')
     if 'MOCK_CONFIRMDELETE' in task:
         if 'Delete account' in history or 'SKIPPED' in history:
             return done('Handled the delete button.')

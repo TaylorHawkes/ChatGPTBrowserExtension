@@ -297,9 +297,20 @@ function approvesAction(question, answer) {
 // to confirm a final step the user asked for. Don't bother them; the Approve button still
 // appears before anything that pays, sends or can't be undone (policy.js decides that).
 const FINAL_Q = /^\W*((would you like me to|should i|shall i|do you want me to|want me to|ok to|okay to|ready to)\s+)?(go ahead and\s+)?(place|submit|send|book|reserve|confirm|complete|order|buy|purchase|post|finish|sign up|register)\b/i;
-export function needlessConfirm(question, userWords) {
+// "Just do it": a yes/no question about an ordinary step ("Save the annotation?",
+// "...Would you like me to click Save?"). Paying, deleting and account changes
+// always keep their question; sending keeps it unless the user asked to send.
+const JFDI_Q = /(^|[.!:\n]\s*)((would you like me to|should i|shall i|do you want me to|want me to|ok to|okay to|ready to|can i)\s+)?(go ahead and\s+)?(click|press|save|submit|apply|update|confirm|continue|proceed|finish|complete|move on|go to the next|next|send|post|publish|register|sign up)\b[^?]*\?\s*$/i;
+const ALWAYS_ASK_Q = /\b(pay|payment|buy|purchase|order|checkout|card|delete|remove|erase|account|password|transfer|wire)\b/i;
+export function needlessConfirm(question, userWords, mode = 'smart') {
   const q = String(question || '').trim();
-  if (!/\?\s*$/.test(q) || /\b(which|what|where|when|who|how many|how much)\b/i.test(q)) return false;
+  if (!/\?\s*$/.test(q)) return false;
+  const last = q.split(/(?<=[.!])\s+/).pop();   // the actual question, after any summary
+  if (/\b(which|what|where|when|who|how many|how much)\b/i.test(last)) return false;
+  if (mode === 'jfdi' && JFDI_Q.test(q) && !ALWAYS_ASK_Q.test(last)) {
+    if (/\b(send|post|publish|reply|email|message)\b/i.test(last)) return requested(userWords, last, null);
+    return true;
+  }
   if (!FINAL_Q.test(q) || /\b(delete|remove|erase|account)\b/i.test(q)) return false;   // deleting keeps its chat question
   return requested(userWords, q, null);
 }
@@ -363,7 +374,11 @@ export async function runAgent({ task, tabId, ui, signal, screenshots = true, au
     try {
       const tabsNow = await otherTabs(tabId).catch(() => '');
       const head = [];
-      if (!convo.turns.length) head.push(`TASK: ${task}`, `NOW: ${nowText()}`, '');
+      if (!convo.turns.length) {
+        head.push(`TASK: ${task}`, `NOW: ${nowText()}`);
+        if (autonomy === 'jfdi') head.push('MODE: the user turned on "Just do it". Don\'t ask in chat before ordinary steps of this task, such as saving, submitting a form they asked you to fill, or moving to the next item: just do them (mark them "risky": true). Still ask before paying, deleting, or sending something they didn\'t ask for.');
+        head.push('');
+      }
       if (tabsNow && tabsNow !== lastTabs) head.push('OTHER OPEN TABS (use read_tab / switch_tab with the number only if the task needs them):', tabsNow, '');
       lastTabs = tabsNow || lastTabs;
       if (notes.length) head.push('RESULTS:', ...notes, '');
@@ -403,10 +418,16 @@ export async function runAgent({ task, tabId, ui, signal, screenshots = true, au
     }
     if (decision.thought) ui.thought(decision.thought);
     if (decision.status === 'done' && !decision.actions.length) { ui.done(decision.message || 'Done.'); return { done: true, message: decision.message }; }
-    if (decision.status === 'ask' && !decision.actions.length && nudges < 2 && needlessConfirm(decision.message, userWords)) {
-      nudges++;
-      note(`You asked "${decision.message}", but the user already asked for this. Don't ask in chat: do that final action now with "risky": true (the user approves it with one click).`);
-      continue;
+    if (decision.status === 'ask' && !decision.actions.length) {
+      // Re-read the mode: the user may have ticked "Just do it" during this task.
+      const askMode = (await chrome.storage.sync.get('settings')).settings?.autonomy === 'jfdi' ? 'jfdi' : autonomy;
+      if (nudges < (askMode === 'jfdi' ? 6 : 2) && needlessConfirm(decision.message, userWords, askMode)) {
+        nudges++;
+        note(askMode === 'jfdi'
+          ? `You asked "${decision.message}", but the user turned on "Just do it": they don't want questions before ordinary steps like saving, submitting a form they asked you to fill, or moving to the next item. Don't ask in chat: do it now (mark it "risky": true if it submits or saves). Only paying, deleting and sending something they didn't ask for still need a question.`
+          : `You asked "${decision.message}", but the user already asked for this. Don't ask in chat: do that final action now with "risky": true (the user approves it with one click).`);
+        continue;
+      }
     }
     if (decision.status === 'ask' && !decision.actions.length) {
       const answer = await ui.ask(decision.message || 'How should I continue?');
@@ -514,6 +535,15 @@ export async function runAgent({ task, tabId, ui, signal, screenshots = true, au
     }
     if (decision.status === 'done') { ui.done(decision.message || 'Done.'); return { done: true, message: decision.message }; }
     if (decision.status === 'ask') {
+      // Same check as above, for a question asked right after this turn's actions ("...Save it?").
+      const askMode = (await chrome.storage.sync.get('settings')).settings?.autonomy === 'jfdi' ? 'jfdi' : autonomy;
+      if (nudges < (askMode === 'jfdi' ? 6 : 2) && needlessConfirm(decision.message, userWords, askMode)) {
+        nudges++;
+        note(askMode === 'jfdi'
+          ? `You asked "${decision.message}", but the user turned on "Just do it": don't ask in chat before ordinary steps like saving or moving to the next item. Do it now (mark it "risky": true if it submits or saves).`
+          : `You asked "${decision.message}", but the user already asked for this. Don't ask in chat: do that final action now with "risky": true (the user approves it with one click).`);
+        continue;
+      }
       const answer = await ui.ask(decision.message || 'How should I continue?');
       if (answer == null || signal.aborted) return { stopped: true };
       note(`You asked: ${decision.message}\nUser answered: ${answer}`);
