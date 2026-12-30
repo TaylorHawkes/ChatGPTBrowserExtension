@@ -131,11 +131,12 @@ export async function sendReport(r) {
 
 // ---- "Help improve" ask: once ever, only for people who clearly use it ----
 // Counted on this computer only (nothing is sent): days it was used and tasks finished.
-export async function noteUse({ taskDone = false, outcome = '' } = {}) {
+export async function noteUse({ taskDone = false, answered = false, outcome = '' } = {}) {
   const { use = { days: [], tasks: 0 } } = await chrome.storage.local.get('use');
   const day = new Date().toISOString().slice(0, 10);
   if (!use.days.includes(day)) use.days = [...use.days, day].slice(-30);
   if (taskDone) use.tasks = (use.tasks || 0) + 1;
+  if (answered) use.answers = (use.answers || 0) + 1;
   if (outcome) use.recent = [...(use.recent || []), outcome].slice(-3);   // how the last 3 tasks ended
   await chrome.storage.local.set({ use });
 }
@@ -152,15 +153,16 @@ export async function helpAskDue() {
   return true;
 }
 
-// ---- Rating ask: only right after a thumbs-up on a task that worked, from people who clearly use it ----
-export const RATE_ASK = { installedDays: 21, usedDays: 7, tasksDone: 15, quietDays: 14, againDays: 60, maxAsks: 2 };
+// ---- Rating ask: right after an answer or task that worked, from people who use it regularly.
+// Based on usage only, never on whether they gave a thumbs-up (asking only happy users is review gating).
+export const RATE_ASK = { installedDays: 4, usedDays: 3, uses: 6, quietDays: 7, againDays: 45, maxAsks: 2 };
 export async function rateAskDue() {
   const s = await chrome.storage.local.get(['installedAt', 'use', 'prompts', 'rate']);
   const p = s.prompts || {}, use = s.use || { days: [], tasks: 0 }, rate = s.rate || {}, day = 864e5, now = Date.now();
   if (rate.state === 'done' || rate.state === 'never' || (rate.asks || 0) >= RATE_ASK.maxAsks) return false;
   if (rate.asks && now - (rate.at || 0) < RATE_ASK.againDays * day) return false;     // "Not now": once more, 60+ days later
   if (!s.installedAt || now - s.installedAt < RATE_ASK.installedDays * day) return false;
-  if (use.days.length < RATE_ASK.usedDays || (use.tasks || 0) < RATE_ASK.tasksDone) return false;
+  if (use.days.length < RATE_ASK.usedDays || (use.tasks || 0) + (use.answers || 0) < RATE_ASK.uses) return false;
   if ((use.recent || []).some(o => o === 'error' || o === 'exhausted')) return false;  // none of the last 3 tasks failed
   if (now - (p.last || 0) < RATE_ASK.quietDays * day) return false;                   // no other ask in the last 2 weeks
   return true;

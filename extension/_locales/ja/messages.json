@@ -1,6 +1,6 @@
 {
   "appDesc": {
-    "message": "無料のChatGPT Chrome拡張機能。どのページでもサイドバーでChatGPTを使えます。無料アカウントにも対応。質問、要約、AIエージェントによる操作が可能。",
+    "message": "無料のChatGPT Chrome拡張機能。すべてのページにChatGPTサイドバーを表示、無料アカウントでもOK。質問・要約も、AIエージェントにお任せも。",
     "description": "Short description shown in the Chrome Web Store and on chrome://extensions"
   }
 }

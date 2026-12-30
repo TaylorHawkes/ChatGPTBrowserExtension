@@ -5,6 +5,7 @@ import { extractPage } from './pagetools.js';
 import { isFreePlan, planLabel } from './auth.js';
 import { runAgent } from './agent.js';
 import { track, setOptIn, sendReport, sharesTasks, mayPrompt, notePrompt, siteOf, noteUse, helpAskDue, rateAskDue, noteRateAsk } from './stats.js';
+const REVIEWS = 'https://chromewebstore.google.com/detail/chatgpt-browser-extension/nhddlbkakdlmkogdnmbadepphblklknl/reviews';
 
 const $ = id => document.getElementById(id);
 const log = $('log'), input = $('input'), contextEl = $('context'), quick = $('quick');
@@ -91,7 +92,11 @@ async function renderAccount() {
     const fb = text('button', 'Feedback', 'fb-link');
     fb.type = 'button';
     fb.onclick = () => { $('feedback').hidden = false; $('fbText').focus(); };
-    plan.append(fb);
+    plan.append(fb, ' · ');
+    const rt = text('a', 'Rate it', 'fb-link');
+    rt.href = REVIEWS; rt.target = '_blank';
+    rt.onclick = () => { noteRateAsk('yes'); track('prompt', { which: 'rate', choice: 'yes' }); };
+    plan.append(rt);
     if (!welcomed) {
       if (free) {
         $('welcome').querySelector('h2').textContent = "You're all set with ChatGPT Free";
@@ -405,8 +410,8 @@ async function send(raw) {
     } else if (m.type === 'done') {
       cancelAnimationFrame(frame);
       track('answer', { result: 'ok' });
-      noteUse();
       finishAnswer(out, answer, pagesNow);
+      noteUse({ answered: true }).then(() => maybeRate(out.el));
     } else if (m.type === 'error') {
       cancelAnimationFrame(frame);
       track('answer', { result: 'error', code: m.code });
@@ -559,7 +564,6 @@ function thumbs(bar, info) {
     chosen(up, down);
     const base = info(), share = await sharesTasks();
     sendReport({ kind: base.kind, rating: 'up', outcome: base.outcome || '', ...(share ? { task: base.task, site: await currentSite() } : {}) });
-    if (base.kind === 'task' && base.outcome === 'done' && $('statsAsk').hidden && await rateAskDue()) rateCard(bar);
   };
   down.onclick = () => {
     chosen(down, up);
@@ -629,15 +633,19 @@ function errorCard(m, q) {
   };
 }
 
-// ---- Rating ask: shown inline right under a finished task the person just gave a thumbs-up,
-// only for people who clearly use it (rateAskDue in stats.js). "Not now" tries once more 60+ days later.
-const REVIEWS = 'https://chromewebstore.google.com/detail/chatgpt-browser-extension/nhddlbkakdlmkogdnmbadepphblklknl/reviews';
+// ---- Rating ask: shown inline under an answer or task that worked, for people who use it
+// regularly (rateAskDue in stats.js). "Not now" tries once more 45+ days later.
 const STAR = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.8l2.85 5.78 6.38.93-4.62 4.5 1.09 6.35L12 17.36l-5.7 3 1.09-6.35-4.62-4.5 6.38-.93z"/></svg>';
+async function maybeRate(el) {
+  if (!el?.isConnected || !$('statsAsk').hidden || document.querySelector('.rate-card')) return;
+  const bar = el.querySelector(':scope > .tools') || el.querySelector('.tools');
+  if (bar && await rateAskDue()) rateCard(bar);
+}
 function rateCard(bar) {
   const card = document.createElement('div');
   card.className = 'rate-card';
   card.innerHTML = `<div class="rate-stars">${STAR.repeat(5)}</div>
-    <p class="rate-title">Glad it helped!</p>
+    <p class="rate-title">Finding it useful?</p>
     <p class="rate-text">Would you rate ChatGPT Browser Extension in the Chrome Web Store? It takes a few seconds and helps other people find it.</p>
     <div class="rate-row"><button type="button" class="btn primary rate-yes">${STAR}<span>Rate it</span></button><button type="button" class="btn rate-no">Not now</button></div>`;
   const close = () => { card.classList.add('bye'); setTimeout(() => card.remove(), 220); };
@@ -860,6 +868,7 @@ async function doTask(task, opts = {}) {
     if (res.done) {
       // Once ever, right after a task that worked, for people who clearly use it.
       if (await helpAskDue()) { $('statsAsk').hidden = false; notePrompt('help'); track('prompt', { which: 'help', choice: 'shown' }); }
+      else maybeRate(card);
     }
     messages.push({ role: 'assistant', text: final || statusEl.textContent });
     save();

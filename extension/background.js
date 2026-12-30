@@ -32,7 +32,7 @@ chrome.runtime.onInstalled.addListener(async ({ reason }) => {
   if (reason === 'update') await chrome.scripting.unregisterContentScripts({ ids: ['writer'] }).catch(() => {});
   await setup();
 });
-chrome.runtime.onStartup.addListener(setup);
+chrome.runtime.onStartup.addListener(() => { setup(); remindConnect(); });
 
 async function setup() {
   // One sidebar per tab, like OpenAI's and Anthropic's extensions: it shows only on the tabs where
@@ -40,9 +40,35 @@ async function setup() {
   await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false }).catch(() => {});
   await chrome.sidePanel.setOptions({ enabled: false }).catch(() => {});
   await menus();
+  await connectBadge();
   // On uninstall Chrome opens a one-question "why?" page on our site (nothing else is sent).
   chrome.runtime.setUninstallURL('https://chatgptbrowserextension.com/uninstall/?v=' + chrome.runtime.getManifest().version).catch(() => {});
 }
+
+// ---- Not connected yet: a small "!" on the toolbar icon, and one reminder ----
+// Many people install, close the sign-in tab and never come back. Until they connect, the icon
+// shows "!" (visible when it's pinned). Once, at the first Chrome start 20 h to 7 days after
+// install, the Connect page opens again. Never more than that.
+async function connected() {
+  const { account, apiKey } = await chrome.storage.local.get(['account', 'apiKey']);
+  return !!(account || apiKey);
+}
+async function connectBadge() {
+  const on = !(await connected());
+  await chrome.action.setBadgeText({ text: on ? '!' : '' }).catch(() => {});
+  if (on) await chrome.action.setBadgeBackgroundColor({ color: '#10a37f' }).catch(() => {});
+  await chrome.action.setTitle({ title: on ? 'Finish connecting ChatGPT' : 'Open ChatGPT sidebar' }).catch(() => {});
+}
+async function remindConnect() {
+  const { installedAt, connectReminded } = await chrome.storage.local.get(['installedAt', 'connectReminded']);
+  const age = Date.now() - (installedAt || 0);
+  if (connectReminded || !installedAt || age < 20 * 36e5 || age > 7 * 864e5 || await connected()) return;
+  await chrome.storage.local.set({ connectReminded: Date.now() });
+  chrome.tabs.create({ url: CONNECT + '&r=1', active: true }).catch(() => {});
+}
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && (changes.account || changes.apiKey)) connectBadge();
+});
 
 export async function settings() {
   const { settings = {} } = await chrome.storage.sync.get('settings');
